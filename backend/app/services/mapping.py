@@ -27,7 +27,12 @@ def suggest(
             )
             for ota_rate in ota_room.rates:
                 rate_score = _similarity(plan.name, f"{ota_room.name} {ota_rate.name}")
-                score = round(0.7 * room_score + 0.3 * rate_score, 3)
+                if ota_rate.meal_plan is None:
+                    score = 0.7 * room_score + 0.3 * rate_score
+                else:
+                    meal_score = 1.0 if ota_rate.meal_plan == plan.meal_plan else 0.0
+                    score = 0.6 * room_score + 0.15 * rate_score + 0.25 * meal_score
+                score = round(score, 3)
                 if best is None or score > best.score:
                     best = MappingSuggestion(
                         rate_plan_id=plan.id,

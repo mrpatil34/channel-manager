@@ -1,5 +1,6 @@
 import uuid
 from datetime import date, timedelta
+from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import delete, func, select, text
@@ -14,6 +15,7 @@ from app.models import (
     ChannelMapping,
     Membership,
     Property,
+    RateDay,
     RatePlan,
     Reservation,
     RoomType,
@@ -34,6 +36,19 @@ _RESCALE_ALLOTMENT = text(
     WHERE room_type_id = :rt AND stay_date >= :today
     """
 )
+
+
+_OCCUPANCY_FIELDS = ("base_occupancy", "max_adults", "max_children")
+_GUEST_CHARGES = ("single_discount", "extra_adult", "extra_child")
+
+
+def _check_single_discount(discount: Decimal, lowest_price: Decimal | None) -> None:
+    if discount > 0 and lowest_price is not None and discount >= lowest_price:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"The 1-guest discount ({discount}) must be less than the lowest nightly price "
+            f"({lowest_price}).",
+        )
 
 
 def _horizon() -> tuple[date, date]:
@@ -181,15 +196,26 @@ async def update_room_type(
     prop = await load_property(db, property_id, auth.user.id, write=True)
     room_type = await _load_room_type(db, prop, room_type_id)
     changes = body.model_dump(exclude_none=True)
+    try:
+        schemas.check_occupancy(
+            changes.get("base_occupancy", room_type.base_occupancy),
+            changes.get("max_adults", room_type.max_adults),
+        )
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     old_units = room_type.total_units
+    occupancy_changed = any(
+        key in changes and changes[key] != getattr(room_type, key) for key in _OCCUPANCY_FIELDS
+    )
     for key, value in changes.items():
         setattr(room_type, key, value)
+    start, end = _horizon()
     if room_type.total_units != old_units:
-        start, end = _horizon()
         await db.execute(
             _RESCALE_ALLOTMENT,
             {"rt": room_type.id, "old": old_units, "new": room_type.total_units, "today": start},
         )
+    if room_type.total_units != old_units or occupancy_changed:
         await ari.mark_dirty(db, prop.id, room_type.id, start, end)
     audit(
         db,
@@ -250,7 +276,12 @@ async def create_rate_plan(
 ) -> RatePlan:
     prop = await load_property(db, property_id, auth.user.id, write=True)
     room_type = await _load_room_type(db, prop, body.room_type_id)
-    plan = RatePlan(property_id=prop.id, room_type_id=room_type.id, code=body.code, name=body.name)
+    _check_single_discount(body.single_discount, body.base_price)
+    plan = RatePlan(
+        property_id=prop.id,
+        room_type_id=room_type.id,
+        **body.model_dump(exclude={"room_type_id", "base_price"}),
+    )
     db.add(plan)
     try:
         await db.flush()
@@ -275,13 +306,30 @@ async def update_rate_plan(
 ) -> RatePlan:
     prop = await load_property(db, property_id, auth.user.id, write=True)
     plan = await _load_rate_plan(db, prop, rate_plan_id)
-    plan.name = body.name
+    changes = body.model_dump(exclude_none=True)
+    if changes.get("single_discount"):
+        lowest = (
+            await db.execute(
+                select(func.min(RateDay.price)).where(
+                    RateDay.rate_plan_id == plan.id, RateDay.stay_date >= today()
+                )
+            )
+        ).scalar()
+        _check_single_discount(changes["single_discount"], lowest)
+    charges_changed = any(
+        key in changes and changes[key] != getattr(plan, key) for key in _GUEST_CHARGES
+    )
+    for key, value in changes.items():
+        setattr(plan, key, value)
+    if charges_changed:
+        start, end = _horizon()
+        await ari.mark_dirty(db, prop.id, plan.room_type_id, start, end)
     audit(
         db,
         prop.organization_id,
         auth.user.id,
         "rate_plan.update",
-        {"rate_plan_id": str(plan.id), "name": body.name},
+        {"rate_plan_id": str(plan.id), **body.model_dump(mode="json", exclude_none=True)},
     )
     await db.commit()
     return plan

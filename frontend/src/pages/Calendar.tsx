@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from 'react'
 import { api } from '../api'
-import { addDays, dayLabel, money, shortDate } from '../format'
+import { addDays, chargesSummary, dayLabel, mealNote, money, plural, shortDate } from '../format'
 import { usePolling } from '../hooks'
 import type { ARIGrid, Property, RoomTypeRow } from '../types'
 
@@ -110,6 +110,7 @@ export function Calendar({ property }: { property: Property }) {
                     <GridRow
                       key={rp.id}
                       label={rp.name}
+                      note={mealNote(rp.name, rp.meal_plan)}
                       rt={rt}
                       isSelected={isSelected}
                       onSelect={setSelected}
@@ -152,6 +153,7 @@ export function Calendar({ property }: { property: Property }) {
 
 function GridRow({
   label,
+  note,
   rt,
   isSelected,
   onSelect,
@@ -159,6 +161,7 @@ function GridRow({
   children,
 }: {
   label: string
+  note?: string
   rt: RoomTypeRow
   isSelected: (rtId: string, date: string) => boolean
   onSelect: (s: Selection) => void
@@ -169,6 +172,7 @@ function GridRow({
     <tr>
       <th scope="row" className="row-label">
         {label}
+        {note && <div className="muted small">{note}</div>}
       </th>
       {rt.inventory.map((cell, i) => (
         <td key={cell.stay_date}>
@@ -189,6 +193,7 @@ function GridRow({
 interface PlanDraft {
   id: string
   name: string
+  charges: string
   price: string
   minStay: string
   closed: boolean
@@ -218,6 +223,7 @@ function Editor({
     roomType.rate_plans.map((rp) => ({
       id: rp.id,
       name: rp.name,
+      charges: [mealNote(rp.name, rp.meal_plan), chargesSummary(rp, roomType, grid.currency)].filter(Boolean).join(' · '),
       price: rp.cells[index].price !== null ? String(rp.cells[index].price) : '',
       minStay: String(rp.cells[index].min_stay ?? 1),
       closed: rp.cells[index].closed,
@@ -313,7 +319,9 @@ function Editor({
         <thead>
           <tr>
             <th scope="col">Rate plan</th>
-            <th scope="col">Price ({grid.currency})</th>
+            <th scope="col">
+              Price for {plural(roomType.base_occupancy, 'guest')} ({grid.currency})
+            </th>
             <th scope="col">Min stay</th>
             <th scope="col">Stop sell</th>
           </tr>
@@ -321,7 +329,10 @@ function Editor({
         <tbody>
           {plans.map((p) => (
             <tr key={p.id}>
-              <th scope="row">{p.name}</th>
+              <th scope="row">
+                {p.name}
+                {p.charges && <div className="muted small">{p.charges}</div>}
+              </th>
               <td>
                 <input
                   type="number"

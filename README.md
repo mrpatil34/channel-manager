@@ -32,7 +32,8 @@ If `.env` is missing, copy `.env.example` to `.env` and replace each `replace-me
 2. **Change a rate or availability:** click cells in the calendar and save. Within a second or two
    both OTA pages show the new values (TripNest with its markup and one room held back).
 3. **Take a booking:** book a room on FastStay. It appears under Reservations, and TripNest's
-   availability drops by one.
+   availability drops by one. Pick a breakfast or all-meals rate and change the adults and
+   children to see the price follow the guest charges (hover a price cell for each guest count).
 4. **OTA outage:** press "Simulate outage" on TripNest, then change something in the calendar.
    TripNest shows errors and retries with growing delays while FastStay keeps working. End the
    outage and TripNest catches up on its own.
@@ -77,6 +78,35 @@ Some deletes are blocked so nothing is lost or left selling by mistake:
 
 Lowering a room type's number of rooms lowers "Rooms to sell" on future days; days you set by hand
 are kept unless they exceed the new number.
+
+## Meal plans and guest pricing
+
+Each meal option is its own rate plan with its own price, so guests choose when they book:
+
+| Meal plan | Meaning | Typical OTA code |
+|---|---|---|
+| Room only | no meals | `RO` |
+| Breakfast included | bed and breakfast | `BB` |
+| Breakfast + lunch or dinner | half board | `HB` |
+| All meals | full board | `FB` |
+
+Under **Hotel setup**, **+ Add meal plans** on a room type adds the options it doesn't have yet in
+one go (leave a price blank to skip one). You can also set the meal plan when adding or editing a
+single rate plan. When mapping channels, plans are matched to the OTA rate with the same meals, and
+a warning shows if the meals differ.
+
+Prices depend on the number of guests:
+
+- Each room type has a **standard number of guests** (the calendar price is for them), a maximum
+  number of adults and a maximum number of children.
+- Each rate plan has three charges, set by hand: how much less **1 guest** pays, the charge for
+  **each extra adult** above the standard number, and the charge for **each child**. Put the cost
+  of meals for extra guests in these charges.
+- Example: Breakfast included is ₹7,300 for 2 guests, with 1 guest −₹900, extra adult +₹1,900 and
+  child +₹950. 3 adults and 1 child pay 7,300 + 1,900 + 950 = ₹10,150 a night.
+- OTAs receive the price for every allowed guest count (with the channel's markup applied) and
+  refuse bookings for more guests than the room allows. Reservations show the adults and children
+  per room when the OTA sends them.
 
 ## Day-to-day commands
 
@@ -145,7 +175,10 @@ mock-ota/             the fake OTA used locally
 1. Copy `backend/app/connectors/_template` to `backend/app/connectors/<ota_id>` (no leading `_`).
 2. Fill in `manifest.yaml`: credential fields, settings, supported restrictions, batch size.
 3. Implement the methods in `connector.py` (test credentials, fetch room/rate catalog, push ARI,
-   verify and parse webhooks). Use `ensure_allowed_url` before every outbound call.
+   verify and parse webhooks). Use `ensure_allowed_url` before every outbound call. Each pushed
+   item has `price` (for the room's standard number of guests) and, for OTAs that price by guests,
+   `occupancy_prices` (adults → price) and `child_price`. Fill in `meal_plan` on catalog rates and
+   `adults`/`children` on reservations when the OTA provides them.
 4. Add tests in `backend/tests/` with recorded OTA responses.
 5. It's picked up automatically and appears in the Channels page. Ship it as `alpha`, move to `beta`
    with one real hotel, then `ga`.

@@ -20,7 +20,7 @@ from app.models import (
     SyncEvent,
 )
 from app.security import decrypt_json, encrypt_json
-from app.services import ari, mapping
+from app.services import ari, mapping, pricing
 from app.services.audit import audit
 from app.services.sync import context_for
 from app.timeutil import today
@@ -295,7 +295,14 @@ async def get_catalog(connection_id: uuid.UUID, auth: Auth, db: DB) -> schemas.C
             schemas.CatalogRoomOut(
                 code=room.code,
                 name=room.name,
-                rates=[schemas.CatalogRateOut(code=r.code, name=r.name) for r in room.rates],
+                rates=[
+                    schemas.CatalogRateOut(
+                        code=r.code,
+                        name=r.name,
+                        meal_plan=r.meal_plan if r.meal_plan in pricing.MEAL_PLANS else None,
+                    )
+                    for r in room.rates
+                ],
             )
             for room in catalog
         ],

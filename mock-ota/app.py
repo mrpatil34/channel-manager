@@ -33,16 +33,26 @@ WEBHOOK_SECRET = os.environ["WEBHOOK_SECRET"]
 CALLBACK_URL = os.environ["CALLBACK_URL"]
 CURRENCY = os.environ.get("CURRENCY", "INR")
 
+MEAL_RATES = [
+    {"code": "BB", "name": "Bed and breakfast", "meal_plan": "breakfast"},
+    {"code": "HB", "name": "Half board (breakfast + dinner)", "meal_plan": "half_board"},
+    {"code": "FB", "name": "Full board (all meals)", "meal_plan": "full_board"},
+]
 CATALOG = [
     {
         "code": "DLX",
         "name": "Deluxe King",
         "rates": [
-            {"code": "BAR", "name": "Best available rate"},
-            {"code": "NRF", "name": "Non-refundable"},
+            {"code": "BAR", "name": "Best available rate", "meal_plan": "room_only"},
+            {"code": "NRF", "name": "Non-refundable", "meal_plan": "room_only"},
+            *MEAL_RATES,
         ],
     },
-    {"code": "STE", "name": "Sea View Suite", "rates": [{"code": "BAR", "name": "Best available rate"}]},
+    {
+        "code": "STE",
+        "name": "Sea View Suite",
+        "rates": [{"code": "BAR", "name": "Best available rate", "meal_plan": "room_only"}, *MEAL_RATES],
+    },
 ]
 ROOM_RATES = {room["code"]: [r["code"] for r in room["rates"]] for room in CATALOG}
 
@@ -145,6 +155,9 @@ class AriItemIn(BaseModel):
     closed: bool
     price: Decimal | None = None
     min_stay: int | None = None
+    occupancy_prices: dict[int, Decimal] = Field(default_factory=dict)
+    max_children: int = Field(default=0, ge=0)
+    child_price: Decimal | None = None
 
 
 class AriIn(BaseModel):
@@ -164,6 +177,9 @@ async def receive_ari(hotel_id: str, body: AriIn, authorization: str | None = He
             "closed": item.closed,
             "price": None if item.price is None else str(item.price),
             "min_stay": item.min_stay,
+            "occupancy_prices": {str(k): str(v) for k, v in sorted(item.occupancy_prices.items())},
+            "max_children": item.max_children,
+            "child_price": None if item.child_price is None else str(item.child_price),
         }
     if body.items:
         dates = sorted(i.stay_date for i in body.items)
@@ -193,8 +209,35 @@ class BookingIn(BaseModel):
     check_in: date
     nights: int = Field(ge=1, le=14)
     rooms: int = Field(default=1, ge=1, le=5)
+    adults: int = Field(default=2, ge=1, le=20)
+    children: int = Field(default=0, ge=0, le=10)
     guest_name: str = Field(min_length=1, max_length=100)
     force: bool = False
+
+
+def _night_price(item: dict, adults: int, children: int) -> Decimal | None:
+    """Price of one room for one night, or None if this room/rate can't take these guests."""
+    prices = item["occupancy_prices"]
+    if prices:
+        if str(adults) not in prices:
+            return None
+        price = Decimal(prices[str(adults)])
+    elif item["price"] is not None:
+        price = Decimal(item["price"])
+    else:
+        return None
+    if children:
+        if children > item["max_children"]:
+            return None
+        price += children * Decimal(item["child_price"] or 0)
+    return price
+
+
+def _guests(adults: int, children: int) -> str:
+    text = f"{adults} adult{'s' if adults != 1 else ''}"
+    if children:
+        text += f" + {children} child{'ren' if children != 1 else ''}"
+    return text
 
 
 def _queue(event: str, booking: dict) -> None:
@@ -227,8 +270,14 @@ def create_booking(body: BookingIn):
                 raise HTTPException(409, f"{body.room_code} is closed on {d:%d %b}.")
             if item["available"] < body.rooms:
                 raise HTTPException(409, f"Only {item['available']} left on {d:%d %b}.")
-        if item is not None and item["price"] is not None:
-            total += Decimal(item["price"]) * body.rooms
+        if item is None:
+            continue
+        price = _night_price(item, body.adults, body.children)
+        if price is None:
+            raise HTTPException(
+                409, f"This room isn't sold for {_guests(body.adults, body.children)}."
+            )
+        total += price * body.rooms
 
     _shift_availability(hotel_id, body.room_code, nights, -body.rooms)
     booking_id = f"{BOOKING_PREFIX}-{random.randint(100000, 999999)}"
@@ -243,6 +292,8 @@ def create_booking(body: BookingIn):
         "check_in": body.check_in.isoformat(),
         "check_out": (body.check_in + timedelta(days=body.nights)).isoformat(),
         "rooms": body.rooms,
+        "adults": body.adults,
+        "children": body.children,
         "guest": {"name": body.guest_name, "email": f"{slug}@example.com", "phone": "+91 98765 43210"},
         "total": str(total),
         "currency": CURRENCY,
@@ -255,7 +306,10 @@ def create_booking(body: BookingIn):
     }
     state.bookings[booking_id] = booking
     _queue("reservation.created", booking)
-    log_event(f"Guest booked {booking_id}: {body.rooms} x {body.room_code} from {body.check_in:%d %b}")
+    log_event(
+        f"Guest booked {booking_id}: {body.rooms} x {body.room_code}/{body.rate_code} for "
+        f"{_guests(body.adults, body.children)} from {body.check_in:%d %b}"
+    )
     return booking
 
 

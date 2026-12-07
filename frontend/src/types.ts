@@ -32,14 +32,31 @@ export interface RateCell {
   closed: boolean
 }
 
-export interface RatePlanRow {
+export type MealPlan = 'room_only' | 'breakfast' | 'half_board' | 'full_board'
+
+/** How a rate plan's nightly price changes with the number of guests. */
+export interface GuestCharges {
+  meal_plan: MealPlan
+  single_discount: number
+  extra_adult: number
+  extra_child: number
+}
+
+/** The nightly price is for base_occupancy adults. */
+export interface Occupancy {
+  base_occupancy: number
+  max_adults: number
+  max_children: number
+}
+
+export interface RatePlanRow extends GuestCharges {
   id: string
   code: string
   name: string
   cells: RateCell[]
 }
 
-export interface RoomTypeRow {
+export interface RoomTypeRow extends Occupancy {
   id: string
   code: string
   name: string
@@ -63,9 +80,12 @@ export interface Reservation {
   status: string
   room_type: string
   rate_plan: string | null
+  meal_plan: MealPlan | null
   check_in: string
   check_out: string
   rooms: number
+  adults: number | null
+  children: number | null
   guest_name: string
   total_amount: number | null
   currency: string | null
@@ -125,14 +145,14 @@ export interface Connector {
   reservations: string
 }
 
-export interface RoomType {
+export interface RoomType extends Occupancy {
   id: string
   code: string
   name: string
   total_units: number
 }
 
-export interface RatePlan {
+export interface RatePlan extends GuestCharges {
   id: string
   room_type_id: string
   code: string
@@ -147,7 +167,7 @@ export interface PropertyDetail extends Property {
 export interface CatalogRoom {
   code: string
   name: string
-  rates: { code: string; name: string }[]
+  rates: { code: string; name: string; meal_plan: MealPlan | null }[]
 }
 
 export interface MappingSuggestion {

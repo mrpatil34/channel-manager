@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api } from '../api'
+import { MEAL_PLANS, mealNote } from '../format'
 import type { Catalog, Connection, Connector, FieldSpec, Property, PropertyDetail } from '../types'
 
 let connectorsCache: Promise<Connector[]> | null = null
@@ -327,7 +328,7 @@ export function MappingEditor({
   const [detail, setDetail] = useState<PropertyDetail | null>(null)
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [choice, setChoice] = useState<Record<string, string>>({})
-  const [suggested, setSuggested] = useState(false)
+  const [suggested, setSuggested] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -342,12 +343,17 @@ export function MappingEditor({
         setDetail(d)
         setCatalog(c)
         const initial: Record<string, string> = {}
-        if (connection.mappings.length) {
-          for (const m of connection.mappings) initial[m.rate_plan_id] = `${m.ext_room_code}|${m.ext_rate_code}`
-        } else {
-          for (const s of c.suggestions) initial[s.rate_plan_id] = `${s.ext_room_code}|${s.ext_rate_code}`
-          setSuggested(c.suggestions.length > 0)
+        for (const m of connection.mappings) initial[m.rate_plan_id] = `${m.ext_room_code}|${m.ext_rate_code}`
+        const taken = new Set(Object.values(initial))
+        let filled = 0
+        for (const s of c.suggestions) {
+          const target = `${s.ext_room_code}|${s.ext_rate_code}`
+          if (initial[s.rate_plan_id] || taken.has(target)) continue
+          initial[s.rate_plan_id] = target
+          taken.add(target)
+          filled += 1
         }
+        setSuggested(filled)
         setChoice(initial)
       })
       .catch((e) => !cancelled && setError((e as Error).message))
@@ -363,6 +369,7 @@ export function MappingEditor({
         room.rates.map((rate) => ({
           value: `${room.code}|${rate.code}`,
           label: `${room.name} · ${rate.name} (${room.code}/${rate.code})`,
+          meal: rate.meal_plan,
         })),
       ),
     [catalog],
@@ -421,7 +428,12 @@ export function MappingEditor({
         <p className="muted">This hotel has no rate plans yet. Add them under Hotel setup first.</p>
       ) : (
         <>
-          {suggested && <p className="ok-text small">We've pre-filled the closest matches by name. Check them before saving.</p>}
+          {suggested > 0 && (
+            <p className="ok-text small">
+              We've pre-filled the closest match for {suggested === 1 ? '1 rate plan' : `${suggested} rate plans`} that
+              {suggested === 1 ? " isn't" : " aren't"} mapped yet, by name and meals. Check before saving.
+            </p>
+          )}
           <table className="plan-table mapping-table">
             <thead>
               <tr>
@@ -433,10 +445,15 @@ export function MappingEditor({
               <tbody key={rt.id}>
                 {detail.rate_plans
                   .filter((p) => p.room_type_id === rt.id)
-                  .map((plan) => (
+                  .map((plan) => {
+                    const otaMeal = options.find((o) => o.value === choice[plan.id])?.meal
+                    return (
                     <tr key={plan.id}>
                       <th scope="row">
                         {rt.name} · {plan.name}
+                        {mealNote(plan.name, plan.meal_plan) && (
+                          <div className="muted small">{mealNote(plan.name, plan.meal_plan)}</div>
+                        )}
                       </th>
                       <td>
                         <select
@@ -454,9 +471,17 @@ export function MappingEditor({
                             </option>
                           ))}
                         </select>
+                        {otaMeal && otaMeal !== plan.meal_plan && (
+                          <p className="error-text small">
+                            Meals don't match: this OTA rate is "{MEAL_PLANS[otaMeal]}", yours is "
+                            {MEAL_PLANS[plan.meal_plan]}". Guests would get different meals than they
+                            paid for.
+                          </p>
+                        )}
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
               </tbody>
             ))}
           </table>

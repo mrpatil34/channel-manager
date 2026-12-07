@@ -101,7 +101,16 @@ class RoomType(Base):
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(200))
     total_units: Mapped[int] = mapped_column(Integer)
+    # Rate plan prices are for base_occupancy adults; other guest counts are derived from
+    # each rate plan's single_discount, extra_adult and extra_child.
+    base_occupancy: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    max_adults: Mapped[int] = mapped_column(Integer, default=2, server_default="2")
+    max_children: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = _created_at()
+
+
+def _money_default():
+    return mapped_column(Numeric(12, 2), default=Decimal(0), server_default="0")
 
 
 class RatePlan(Base):
@@ -113,6 +122,12 @@ class RatePlan(Base):
     room_type_id: Mapped[uuid.UUID] = _fk("room_types.id", index=True)
     code: Mapped[str] = mapped_column(String(32))
     name: Mapped[str] = mapped_column(String(200))
+    meal_plan: Mapped[str] = mapped_column(
+        String(20), default="room_only", server_default="room_only"
+    )
+    single_discount: Mapped[Decimal] = _money_default()
+    extra_adult: Mapped[Decimal] = _money_default()
+    extra_child: Mapped[Decimal] = _money_default()
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -230,6 +245,9 @@ class Reservation(Base):
     check_in: Mapped[date] = mapped_column(Date)
     check_out: Mapped[date] = mapped_column(Date)
     rooms: Mapped[int] = mapped_column(Integer)
+    # Per room. None when the OTA didn't say.
+    adults: Mapped[int | None] = mapped_column(Integer)
+    children: Mapped[int | None] = mapped_column(Integer)
     guest_name: Mapped[str] = mapped_column(String(200))
     guest_email: Mapped[str | None] = mapped_column(String(320))
     total_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

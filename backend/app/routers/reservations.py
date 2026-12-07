@@ -18,7 +18,13 @@ async def list_reservations(
     prop = await load_property(db, property_id, auth.user.id)
     rows = (
         await db.execute(
-            select(Reservation, ChannelConnection.display_name, RoomType.name, RatePlan.name)
+            select(
+                Reservation,
+                ChannelConnection.display_name,
+                RoomType.name,
+                RatePlan.name,
+                RatePlan.meal_plan,
+            )
             .join(ChannelConnection, ChannelConnection.id == Reservation.connection_id)
             .join(RoomType, RoomType.id == Reservation.room_type_id)
             .outerjoin(RatePlan, RatePlan.id == Reservation.rate_plan_id)
@@ -35,16 +41,19 @@ async def list_reservations(
             status=r.status,
             room_type=room_type,
             rate_plan=rate_plan,
+            meal_plan=meal_plan,
             check_in=r.check_in,
             check_out=r.check_out,
             rooms=r.rooms,
+            adults=r.adults,
+            children=r.children,
             guest_name=r.guest_name,
             total_amount=None if r.total_amount is None else float(r.total_amount),
             currency=r.currency,
             created_at=r.created_at,
             updated_at=r.updated_at,
         )
-        for r, channel, room_type, rate_plan in rows
+        for r, channel, room_type, rate_plan, meal_plan in rows
     ]
 
 

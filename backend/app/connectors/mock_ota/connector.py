@@ -68,7 +68,10 @@ class MockOTAConnector(Connector):
             CatalogRoom(
                 code=room["code"],
                 name=room["name"],
-                rates=tuple(CatalogRate(code=r["code"], name=r["name"]) for r in room["rates"]),
+                rates=tuple(
+                    CatalogRate(code=r["code"], name=r["name"], meal_plan=r.get("meal_plan"))
+                    for r in room["rates"]
+                ),
             )
             for room in data["rooms"]
         ]
@@ -88,6 +91,12 @@ class MockOTAConnector(Connector):
                         "closed": i.closed,
                         "price": None if i.price is None else str(i.price),
                         "min_stay": i.min_stay,
+                        "occupancy_prices": {
+                            str(adults): str(price)
+                            for adults, price in (i.occupancy_prices or {}).items()
+                        },
+                        "max_children": i.max_children,
+                        "child_price": None if i.child_price is None else str(i.child_price),
                     }
                     for i in items
                 ]
@@ -115,6 +124,7 @@ class MockOTAConnector(Connector):
         r = payload["reservation"]
         guest = r.get("guest") or {}
         total = r.get("total")
+        adults, children = r.get("adults"), r.get("children")
         return [
             ReservationEvent(
                 external_id=str(r["id"]),
@@ -125,6 +135,8 @@ class MockOTAConnector(Connector):
                 check_in=date.fromisoformat(r["check_in"]),
                 check_out=date.fromisoformat(r["check_out"]),
                 rooms=int(r.get("rooms", 1)),
+                adults=None if adults is None else int(adults),
+                children=None if children is None else int(children),
                 guest_name=guest.get("name") or "Guest",
                 guest_email=guest.get("email"),
                 total_amount=None if total is None else Decimal(str(total)),

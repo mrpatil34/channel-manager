@@ -95,12 +95,19 @@ class ARIItem:
     closed: bool
     price: Decimal | None
     min_stay: int | None
+    # price is for base_occupancy adults. Connectors whose OTA supports occupancy-based
+    # pricing send occupancy_prices (adults -> price) and child_price; others send price.
+    base_occupancy: int = 2
+    occupancy_prices: Mapping[int, Decimal] | None = None
+    max_children: int = 0
+    child_price: Decimal | None = None
 
 
 @dataclass(frozen=True)
 class CatalogRate:
     code: str
     name: str
+    meal_plan: str | None = None
 
 
 @dataclass(frozen=True)
@@ -121,6 +128,8 @@ class ReservationEvent:
     check_out: date
     rooms: int
     guest_name: str
+    adults: int | None = None
+    children: int | None = None
     guest_email: str | None = None
     total_amount: Decimal | None = None
     currency: str | None = None

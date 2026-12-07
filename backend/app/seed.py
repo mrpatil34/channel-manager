@@ -54,23 +54,50 @@ async def seed() -> None:
         db.add(prop)
         await db.flush()
 
-        deluxe = RoomType(property_id=prop.id, code="DLX", name="Deluxe Room", total_units=10)
-        suite = RoomType(property_id=prop.id, code="STE", name="Sea View Suite", total_units=4)
+        deluxe = RoomType(
+            property_id=prop.id,
+            code="DLX",
+            name="Deluxe Room",
+            total_units=10,
+            max_adults=3,
+            max_children=2,
+        )
+        suite = RoomType(
+            property_id=prop.id,
+            code="STE",
+            name="Sea View Suite",
+            total_units=4,
+            max_adults=4,
+            max_children=2,
+        )
         db.add_all([deluxe, suite])
         await db.flush()
 
-        plans = {
-            "DLX-FLEX": RatePlan(
-                property_id=prop.id, room_type_id=deluxe.id, code="DLX-FLEX", name="Deluxe Flexible"
-            ),
-            "DLX-NRF": RatePlan(
+        def make_plan(room_type, code, name, meal_plan, single, adult, child):
+            return RatePlan(
                 property_id=prop.id,
-                room_type_id=deluxe.id,
-                code="DLX-NRF",
-                name="Deluxe Non-refundable",
+                room_type_id=room_type.id,
+                code=code,
+                name=name,
+                meal_plan=meal_plan,
+                single_discount=Decimal(single),
+                extra_adult=Decimal(adult),
+                extra_child=Decimal(child),
+            )
+
+        plans = {
+            "DLX-FLEX": make_plan(
+                deluxe, "DLX-FLEX", "Deluxe Flexible", "room_only", 500, 1500, 750
             ),
-            "STE-FLEX": RatePlan(
-                property_id=prop.id, room_type_id=suite.id, code="STE-FLEX", name="Suite Flexible"
+            "DLX-NRF": make_plan(
+                deluxe, "DLX-NRF", "Deluxe Non-refundable", "room_only", 500, 1500, 750
+            ),
+            "DLX-BB": make_plan(
+                deluxe, "DLX-BB", "Deluxe with breakfast", "breakfast", 900, 1900, 950
+            ),
+            "STE-FLEX": make_plan(suite, "STE-FLEX", "Suite Flexible", "room_only", 0, 2500, 1200),
+            "STE-HB": make_plan(
+                suite, "STE-HB", "Suite, breakfast and dinner", "half_board", 0, 3700, 1800
             ),
         }
         db.add_all(plans.values())
@@ -80,7 +107,13 @@ async def seed() -> None:
         end = start + timedelta(days=settings.sync_horizon_days - 1)
         for room_type in (deluxe, suite):
             await ari.seed_inventory(db, room_type.id, room_type.total_units, start, end)
-        base_prices = {"DLX-FLEX": 6500, "DLX-NRF": 5900, "STE-FLEX": 12000}
+        base_prices = {
+            "DLX-FLEX": 6500,
+            "DLX-NRF": 5900,
+            "DLX-BB": 7300,
+            "STE-FLEX": 12000,
+            "STE-HB": 14500,
+        }
         for code, plan in plans.items():
             await ari.seed_rates(
                 db, plan.id, Decimal(base_prices[code]), start, end, Decimal("1.15")
@@ -121,7 +154,9 @@ async def seed() -> None:
             for plan_code, room_code, rate_code in (
                 ("DLX-FLEX", "DLX", "BAR"),
                 ("DLX-NRF", "DLX", "NRF"),
+                ("DLX-BB", "DLX", "BB"),
                 ("STE-FLEX", "STE", "BAR"),
+                ("STE-HB", "STE", "HB"),
             ):
                 plan = plans[plan_code]
                 db.add(
@@ -136,12 +171,12 @@ async def seed() -> None:
         await db.flush()
 
         demo_bookings = [
-            (faststay, "FS-100231", "DLX", "BAR", 1, 3, 1, "Ananya Rao", 13000),
-            (faststay, "FS-100245", "STE", "BAR", 2, 5, 2, "Lukas Meyer", 72000),
-            (tripnest, "TN-58812", "STE", "BAR", 3, 4, 2, "Priya Nair", 27600),
-            (tripnest, "TN-58830", "DLX", "NRF", 4, 7, 2, "Daniel Kim", 40710),
+            (faststay, "FS-100231", "DLX", "BB", 1, 3, 1, 2, 0, "Ananya Rao", 14600),
+            (faststay, "FS-100245", "STE", "BAR", 2, 5, 2, 2, 1, "Lukas Meyer", 79200),
+            (tripnest, "TN-58812", "STE", "HB", 3, 4, 2, 2, 0, "Priya Nair", 33350),
+            (tripnest, "TN-58830", "DLX", "NRF", 4, 7, 2, 1, 0, "Daniel Kim", 39260),
         ]
-        for conn, ext_id, room, rate, ci, co, rooms, guest, total in demo_bookings:
+        for conn, ext_id, room, rate, ci, co, rooms, adults, kids, guest, total in demo_bookings:
             await apply_reservation_event(
                 db,
                 conn,
@@ -154,6 +189,8 @@ async def seed() -> None:
                     check_in=start + timedelta(days=ci),
                     check_out=start + timedelta(days=co),
                     rooms=rooms,
+                    adults=adults,
+                    children=kids,
                     guest_name=guest,
                     total_amount=Decimal(total),
                     currency="INR",

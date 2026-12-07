@@ -26,6 +26,13 @@ class EventOutcome:
     overbooked: bool = False
 
 
+def _guests(adults: int, children: int) -> str:
+    text = f"{adults} adult{'s' if adults != 1 else ''}"
+    if children:
+        text += f" + {children} child{'ren' if children != 1 else ''}"
+    return text
+
+
 async def _resolve_mapping(
     db: AsyncSession, connection_id: uuid.UUID, room_code: str, rate_code: str | None
 ) -> tuple[uuid.UUID, uuid.UUID | None]:
@@ -99,6 +106,8 @@ async def apply_reservation_event(
         "check_in": ev.check_in,
         "check_out": ev.check_out,
         "rooms": ev.rooms,
+        "adults": ev.adults,
+        "children": ev.children,
         "guest_name": ev.guest_name,
         "guest_email": ev.guest_email,
         "total_amount": ev.total_amount,
@@ -126,6 +135,8 @@ async def apply_reservation_event(
         f"{verb} {ev.external_id}: {ev.rooms} room(s), {ev.check_in:%d %b} for "
         f"{nights} night{'s' if nights != 1 else ''}"
     )
+    if ev.adults is not None:
+        message += f", {_guests(ev.adults, ev.children or 0)} per room"
     if remaining is not None and remaining < 0:
         return EventOutcome(f"{message}. OVERBOOKED by {-remaining}", overbooked=True)
     return EventOutcome(message)

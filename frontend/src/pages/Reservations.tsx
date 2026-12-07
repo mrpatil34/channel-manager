@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { api } from '../api'
-import { money, shortDate, timeAgo } from '../format'
+import { guests, mealNote, money, shortDate, timeAgo } from '../format'
 import { usePolling } from '../hooks'
 import type { Property, Reservation } from '../types'
 
@@ -32,6 +32,7 @@ export function Reservations({ property }: { property: Property }) {
                 <th scope="col">Channel</th>
                 <th scope="col">Guest</th>
                 <th scope="col">Room</th>
+                <th scope="col">Guests</th>
                 <th scope="col">Stay</th>
                 <th scope="col">Total</th>
                 <th scope="col">Status</th>
@@ -47,6 +48,19 @@ export function Reservations({ property }: { property: Property }) {
                   <td>
                     {r.rooms} × {r.room_type}
                     {r.rate_plan && <div className="muted small">{r.rate_plan}</div>}
+                    {mealNote(r.rate_plan, r.meal_plan) && (
+                      <div className="muted small">{mealNote(r.rate_plan, r.meal_plan)}</div>
+                    )}
+                  </td>
+                  <td>
+                    {r.adults === null ? (
+                      <span className="muted">—</span>
+                    ) : (
+                      <>
+                        {guests(r.adults, r.children ?? 0)}
+                        {r.rooms > 1 && <div className="muted small">per room</div>}
+                      </>
+                    )}
                   </td>
                   <td>
                     {shortDate(r.check_in)} – {shortDate(r.check_out)}

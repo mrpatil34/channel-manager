@@ -18,6 +18,7 @@ from app.connectors.base import ARIItem, Capabilities, ConnectionContext, Connec
 from app.db import SessionLocal
 from app.models import ChannelConnection, PendingPush, SyncEvent
 from app.security import decrypt_json
+from app.services import pricing
 from app.timeutil import utcnow
 
 log = logging.getLogger(__name__)
@@ -34,9 +35,13 @@ _ITEMS_SQL = text(
           AND stay_date < CURRENT_DATE + CAST(:max_days AS integer)
     )
     SELECT m.ext_room_code, m.ext_rate_code, d.stay_date,
-           i.allotment, i.sold, r.price, r.min_stay, r.closed
+           i.allotment, i.sold, r.price, r.min_stay, r.closed,
+           rt.base_occupancy, rt.max_adults, rt.max_children,
+           rp.single_discount, rp.extra_adult, rp.extra_child
     FROM dirty d
     JOIN channel_mappings m ON m.connection_id = :cid AND m.room_type_id = d.room_type_id
+    JOIN room_types rt ON rt.id = m.room_type_id
+    JOIN rate_plans rp ON rp.id = m.rate_plan_id
     LEFT JOIN inventory_days i ON i.room_type_id = d.room_type_id AND i.stay_date = d.stay_date
     LEFT JOIN rate_days r ON r.rate_plan_id = m.rate_plan_id AND r.stay_date = d.stay_date
     ORDER BY m.ext_room_code, m.ext_rate_code, d.stay_date
@@ -56,6 +61,10 @@ def build_items(
     rows: list[Any], markup_pct: Decimal, buffer: int, caps: Capabilities
 ) -> list[ARIItem]:
     multiplier = 1 + Decimal(markup_pct) / 100
+
+    def marked_up(amount: Decimal) -> Decimal:
+        return (Decimal(amount) * multiplier).quantize(Decimal("0.01"))
+
     items = []
     for row in rows:
         available = 0
@@ -64,9 +73,21 @@ def build_items(
         closed = row.closed is None or bool(row.closed)
         if "closed" not in caps.restrictions and closed:
             available, closed = 0, False
-        price = None
+        price = occupancy = child_price = None
         if row.price is not None:
-            price = (Decimal(row.price) * multiplier).quantize(Decimal("0.01"))
+            price = marked_up(row.price)
+            occupancy = {
+                adults: marked_up(value)
+                for adults, value in pricing.occupancy_prices(
+                    Decimal(row.price),
+                    base_occupancy=row.base_occupancy,
+                    max_adults=row.max_adults,
+                    single_discount=Decimal(row.single_discount),
+                    extra_adult=Decimal(row.extra_adult),
+                ).items()
+            }
+            if row.max_children:
+                child_price = marked_up(row.extra_child)
         min_stay = row.min_stay if "min_stay" in caps.restrictions else None
         items.append(
             ARIItem(
@@ -77,6 +98,10 @@ def build_items(
                 closed=closed,
                 price=price,
                 min_stay=min_stay,
+                base_occupancy=row.base_occupancy,
+                occupancy_prices=occupancy,
+                max_children=row.max_children,
+                child_price=child_price,
             )
         )
     return items

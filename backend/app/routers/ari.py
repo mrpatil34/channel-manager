@@ -91,12 +91,19 @@ async def get_grid(
                 code=rt.code,
                 name=rt.name,
                 total_units=rt.total_units,
+                base_occupancy=rt.base_occupancy,
+                max_adults=rt.max_adults,
+                max_children=rt.max_children,
                 inventory=[inventory_cell(rt, d) for d in dates],
                 rate_plans=[
                     schemas.RatePlanRow(
                         id=rp.id,
                         code=rp.code,
                         name=rp.name,
+                        meal_plan=rp.meal_plan,
+                        single_discount=float(rp.single_discount),
+                        extra_adult=float(rp.extra_adult),
+                        extra_child=float(rp.extra_child),
                         cells=[rate_cell(rp, d) for d in dates],
                     )
                     for rp in rate_plans

@@ -195,6 +195,16 @@ async def apply_updates(db: AsyncSession, prop: Property, updates: list[ARIUpdat
             rp = rate_plans.get(u.rate_plan_id)
             if rp is None or rp.room_type_id != rt.id:
                 raise ARIValidationError("Rate plan not found for this room type.")
+            if (
+                u.price is not None
+                and rt.base_occupancy > 1
+                and rp.single_discount
+                and u.price <= rp.single_discount
+            ):
+                raise ARIValidationError(
+                    f"{rp.name}: the price must be more than its 1-guest discount "
+                    f"({rp.single_discount}). Lower the discount under Hotel setup first."
+                )
 
         params = {"f": u.date_from, "t": u.date_to}
         if u.allotment is not None:

@@ -73,15 +73,40 @@ class PropertyOut(ORMModel):
     currency: str
 
 
+Guests = Annotated[int, Field(ge=1, le=20)]
+Children = Annotated[int, Field(ge=0, le=10)]
+Charge = Annotated[Decimal, Field(ge=0, max_digits=12, decimal_places=2)]
+MealPlan = Literal["room_only", "breakfast", "half_board", "full_board"]
+
+
+def check_occupancy(base_occupancy: int, max_adults: int) -> None:
+    if base_occupancy > max_adults:
+        raise ValueError(
+            f"The price can't include {base_occupancy} guests when the room takes at most "
+            f"{max_adults} adults."
+        )
+
+
 class RoomTypeIn(BaseModel):
     code: str = Field(pattern=r"^[A-Z0-9_-]{1,32}$")
     name: str = Field(min_length=1, max_length=200)
     total_units: int = Field(ge=1, le=2000)
+    base_occupancy: Guests = 2
+    max_adults: Guests = 2
+    max_children: Children = 0
+
+    @model_validator(mode="after")
+    def _check(self) -> "RoomTypeIn":
+        check_occupancy(self.base_occupancy, self.max_adults)
+        return self
 
 
 class RoomTypePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=200)
     total_units: int | None = Field(default=None, ge=1, le=2000)
+    base_occupancy: Guests | None = None
+    max_adults: Guests | None = None
+    max_children: Children | None = None
 
 
 class RoomTypeOut(ORMModel):
@@ -89,6 +114,9 @@ class RoomTypeOut(ORMModel):
     code: str
     name: str
     total_units: int
+    base_occupancy: int
+    max_adults: int
+    max_children: int
 
 
 class RatePlanIn(BaseModel):
@@ -96,10 +124,18 @@ class RatePlanIn(BaseModel):
     code: str = Field(pattern=r"^[A-Z0-9_-]{1,32}$")
     name: str = Field(min_length=1, max_length=200)
     base_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+    meal_plan: MealPlan = "room_only"
+    single_discount: Charge = Decimal(0)
+    extra_adult: Charge = Decimal(0)
+    extra_child: Charge = Decimal(0)
 
 
 class RatePlanPatch(BaseModel):
-    name: str = Field(min_length=1, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    meal_plan: MealPlan | None = None
+    single_discount: Charge | None = None
+    extra_adult: Charge | None = None
+    extra_child: Charge | None = None
 
 
 class RatePlanOut(ORMModel):
@@ -107,6 +143,10 @@ class RatePlanOut(ORMModel):
     room_type_id: uuid.UUID
     code: str
     name: str
+    meal_plan: MealPlan
+    single_discount: float
+    extra_adult: float
+    extra_child: float
 
 
 class PropertyDetail(PropertyOut):
@@ -167,6 +207,10 @@ class RatePlanRow(BaseModel):
     id: uuid.UUID
     code: str
     name: str
+    meal_plan: MealPlan
+    single_discount: float
+    extra_adult: float
+    extra_child: float
     cells: list[RateCell]
 
 
@@ -175,6 +219,9 @@ class RoomTypeRow(BaseModel):
     code: str
     name: str
     total_units: int
+    base_occupancy: int
+    max_adults: int
+    max_children: int
     inventory: list[InventoryCell]
     rate_plans: list[RatePlanRow]
 
@@ -197,9 +244,12 @@ class ReservationOut(BaseModel):
     status: str
     room_type: str
     rate_plan: str | None
+    meal_plan: MealPlan | None
     check_in: date
     check_out: date
     rooms: int
+    adults: int | None
+    children: int | None
     guest_name: str
     total_amount: float | None
     currency: str | None
@@ -295,6 +345,7 @@ class ConnectionOut(BaseModel):
 class CatalogRateOut(BaseModel):
     code: str
     name: str
+    meal_plan: MealPlan | None = None
 
 
 class CatalogRoomOut(BaseModel):

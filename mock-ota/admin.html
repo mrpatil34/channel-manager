@@ -55,6 +55,8 @@
       <label>Check-in<input type="date" id="b-in"></label>
       <label>Nights<input type="number" id="b-nights" value="2" min="1" max="14" style="width:70px"></label>
       <label>Rooms<input type="number" id="b-rooms" value="1" min="1" max="5" style="width:70px"></label>
+      <label>Adults per room<input type="number" id="b-adults" value="2" min="1" max="20" style="width:70px"></label>
+      <label>Children per room<input type="number" id="b-children" value="0" min="0" max="10" style="width:70px"></label>
       <label>Guest name<input id="b-guest" value="Rohan Mehta"></label>
       <label class="inline"><input type="checkbox" id="b-force"> Ignore availability (stale OTA)</label>
       <button id="b-go" type="button">Book</button>
@@ -64,6 +66,7 @@
 
   <section>
     <h2>What this OTA currently shows guests (next 14 days)</h2>
+    <p class="tag">Prices are per room per night for the standard number of guests. Hover a cell for the price by number of guests.</p>
     <div class="scroll"><table id="ari"></table></div>
   </section>
 
@@ -84,6 +87,13 @@ let hotel = new URLSearchParams(location.search).get('hotel');
 
 function fmtDate(iso) {
   return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+function money(v) { return Math.round(Number(v)).toLocaleString('en-IN'); }
+function guests(b) {
+  if (b.adults == null) return '';
+  let t = `${b.adults} adult${b.adults === 1 ? '' : 's'}`;
+  if (b.children) t += ` + ${b.children} child${b.children === 1 ? '' : 'ren'}`;
+  return `<br><span class="tag">${t} per room</span>`;
 }
 function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
@@ -121,11 +131,13 @@ function render(s) {
     const cls = c.available === 0 ? 'zero' : '';
     const price = c.price === null ? '' : ` · ${Math.round(Number(c.price)).toLocaleString('en-IN')}`;
     const min = c.min_stay && c.min_stay > 1 ? ` · min ${c.min_stay}` : '';
-    return `<td class="${cls}">${c.available} left${price}${min}</td>`;
+    const tip = Object.entries(c.occupancy_prices || {}).map(([n, p]) => `${n} adult${n === '1' ? '' : 's'}: ${money(p)}`);
+    if (c.max_children) tip.push(`each child (up to ${c.max_children}): +${money(c.child_price || 0)}`);
+    return `<td class="${cls}" title="${esc(tip.join('\n'))}">${c.available} left${price}${min}</td>`;
   }).join('') + '</tr>').join('');
   $('ari').innerHTML = head + body;
 
-  const rows = s.bookings.map((b) => `<tr><td>${esc(b.id)}</td><td>${esc(b.guest.name)}</td><td>${b.rooms} × ${esc(b.room_code)}/${esc(b.rate_code)}</td><td>${fmtDate(b.check_in)} – ${fmtDate(b.check_out)}</td><td>${Math.round(Number(b.total)).toLocaleString('en-IN')} ${esc(b.currency)}</td><td>${esc(b.status)}</td><td>${b.status === 'confirmed' ? `<button class="danger" data-cancel="${esc(b.id)}" type="button">Cancel booking</button>` : ''}</td></tr>`).join('');
+  const rows = s.bookings.map((b) => `<tr><td>${esc(b.id)}</td><td>${esc(b.guest.name)}</td><td>${b.rooms} × ${esc(b.room_code)}/${esc(b.rate_code)}${guests(b)}</td><td>${fmtDate(b.check_in)} – ${fmtDate(b.check_out)}</td><td>${Math.round(Number(b.total)).toLocaleString('en-IN')} ${esc(b.currency)}</td><td>${esc(b.status)}</td><td>${b.status === 'confirmed' ? `<button class="danger" data-cancel="${esc(b.id)}" type="button">Cancel booking</button>` : ''}</td></tr>`).join('');
   $('bookings').innerHTML = '<tr><th>Booking</th><th>Guest</th><th>Rooms</th><th>Stay</th><th>Total</th><th>Status</th><th></th></tr>' + (rows || '<tr><td colspan="7" class="closed">Bookings you make above appear here, and are sent to the channel manager.</td></tr>');
 
   $('log').innerHTML = s.log.map((l) => `<li><time>${l.at}</time><span>${esc(l.message)}</span></li>`).join('');
@@ -157,11 +169,14 @@ $('outage').addEventListener('click', async () => { await post('/admin/outage', 
 $('b-go').addEventListener('click', async () => {
   const [room_code, rate_code] = $('b-room').value.split('|');
   const nights = Number($('b-nights').value), rooms = Number($('b-rooms').value);
+  const adults = Number($('b-adults').value), children = Number($('b-children').value);
   if (!$('b-in').value) return showMsg('Pick a check-in date.', false);
   if (!Number.isInteger(nights) || nights < 1 || nights > 14) return showMsg('Nights must be between 1 and 14.', false);
+  if (!Number.isInteger(adults) || adults < 1) return showMsg('At least 1 adult per room.', false);
+  if (!Number.isInteger(children) || children < 0) return showMsg('Children must be 0 or more.', false);
   try {
-    const b = await post('/admin/bookings', { hotel_id: hotel, room_code, rate_code, check_in: $('b-in').value, nights, rooms, guest_name: $('b-guest').value || 'Guest', force: $('b-force').checked });
-    showMsg(`Booked ${b.id}. It is being sent to the channel manager.`, true);
+    const b = await post('/admin/bookings', { hotel_id: hotel, room_code, rate_code, check_in: $('b-in').value, nights, rooms, adults, children, guest_name: $('b-guest').value || 'Guest', force: $('b-force').checked });
+    showMsg(`Booked ${b.id} for ${money(b.total)} ${b.currency}. It is being sent to the channel manager.`, true);
   } catch (e) { showMsg(e.message, false); }
   refresh();
 });

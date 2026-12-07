@@ -569,8 +569,14 @@ label.field {
   border-top: 1px solid var(--line);
 }
 
-.plan-list .full {
+.plan-list .full,
+.actions > .full {
   flex-basis: 100%;
+}
+
+.pill.meal {
+  background: var(--accent-bg);
+  color: var(--accent);
 }
 
 .inline-form {

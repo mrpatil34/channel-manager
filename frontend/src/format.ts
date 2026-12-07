@@ -1,3 +1,5 @@
+import type { GuestCharges, MealPlan, Occupancy } from './types'
+
 export function addDays(iso: string, days: number): string {
   const d = new Date(`${iso}T00:00:00Z`)
   d.setUTCDate(d.getUTCDate() + days)
@@ -47,6 +49,43 @@ export function toCode(name: string, maxLength = 32): string {
     .replace(/^-+|-+$/g, '')
     .slice(0, maxLength)
     .replace(/-+$/, '')
+}
+
+export const MEAL_PLANS: Record<MealPlan, string> = {
+  room_only: 'Room only',
+  breakfast: 'Breakfast included',
+  half_board: 'Breakfast + lunch or dinner',
+  full_board: 'All meals',
+}
+
+/** The meal label to show beside a plan name, or '' when the name already says it. */
+export function mealNote(planName: string | null | undefined, meal: MealPlan | null | undefined): string {
+  if (!meal) return ''
+  const label = MEAL_PLANS[meal]
+  return planName?.trim().toLowerCase() === label.toLowerCase() ? '' : label
+}
+
+export function plural(n: number, one: string, many = `${one}s`): string {
+  return `${n} ${n === 1 ? one : many}`
+}
+
+export function guests(adults: number, children = 0): string {
+  const text = plural(adults, 'adult')
+  return children ? `${text} + ${plural(children, 'child', 'children')}` : text
+}
+
+export function occupancySummary(o: Occupancy): string {
+  const most = o.max_children ? guests(o.max_adults, o.max_children) : plural(o.max_adults, 'adult')
+  return `price is for ${plural(o.base_occupancy, 'guest')} · up to ${most}`
+}
+
+/** "1 guest −₹500 · extra adult +₹1,500 · each child +₹750", leaving out what doesn't apply. */
+export function chargesSummary(c: GuestCharges, o: Occupancy, currency: string): string {
+  const parts = []
+  if (o.base_occupancy > 1 && c.single_discount > 0) parts.push(`1 guest −${money(c.single_discount, currency)}`)
+  if (o.max_adults > o.base_occupancy) parts.push(`extra adult +${money(c.extra_adult, currency)}`)
+  if (o.max_children > 0) parts.push(`each child +${money(c.extra_child, currency)}`)
+  return parts.join(' · ')
 }
 
 export function clock(iso: string): string {
