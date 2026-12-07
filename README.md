@@ -15,7 +15,7 @@ docker compose up -d        # first run builds images, ~2 minutes
 
 | What | URL |
 | --- | --- |
-| Channel manager | http://localhost:5180 (sign in as `admin@example.com` / `ChangeMe123!`) |
+| Channel manager | http://localhost:5180 (sign in as `admin@example.com`, password is `SEED_ADMIN_PASSWORD` in `.env`) |
 | API docs | http://localhost:8100/docs |
 | Fake OTA "FastStay" | http://localhost:8201 |
 | Fake OTA "TripNest" (15% markup, holds back 1 room) | http://localhost:8202 |
@@ -54,6 +54,12 @@ docker compose run --rm --no-deps frontend npm run build       # type-check the 
 docker compose stop                       # stop, keep data
 docker compose down                       # remove containers, keep data
 docker compose down -v                    # remove containers AND delete all data
+```
+
+Change a password (also signs that user out everywhere):
+
+```powershell
+docker compose exec api python -m app.set_password admin@example.com
 ```
 
 After changing `models.py`, create a migration and review it before committing:
@@ -117,6 +123,31 @@ never reach a real OTA by accident.
 - Test locally (`docker compose`), open a pull request; CI runs lint, tests, a migration check and
   the frontend build.
 - Merge to `main` deploys to staging; tagging a release (`v1.2.0`) deploys the same build to production.
+
+## Online access: Vercel frontend, backend on this laptop
+
+The React app is deployed on Vercel. Its `/api/*` requests go to a small relay function
+(`frontend/api/proxy.ts`), which forwards them to the backend through a Cloudflare tunnel running in
+Docker. The browser only talks to the Vercel domain, so login cookies work as normal. The site only
+works while this laptop is on and Docker is running.
+
+Start the tunnel and get its public URL:
+
+```powershell
+docker compose --profile tunnel up -d tunnel
+docker compose logs tunnel | Select-String trycloudflare.com
+```
+
+In the Vercel project, set **Settings → Environment Variables → `BACKEND_URL`** to that URL, then
+redeploy (Deployments → ⋯ → Redeploy). The URL changes whenever the tunnel container restarts
+(reboot, Docker restart), so repeat this step after a restart. Stop exposing the laptop with
+`docker compose stop tunnel`.
+
+Vercel project settings: root directory `frontend`, framework preset Vite (defaults for the rest).
+Every push to `main` redeploys automatically.
+
+Anyone who finds the URL can reach the login page, so keep a strong admin password (see
+`app.set_password` above). Only the API is exposed; the database and fake OTAs stay local.
 
 ## Moving to a server later
 

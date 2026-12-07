@@ -106,6 +106,16 @@ services:
       - api
     restart: unless-stopped
 
+  # Public HTTPS address for the API so the Vercel frontend can reach this laptop.
+  # The trycloudflare.com URL changes every time this container restarts.
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
+    command: tunnel --no-autoupdate --url http://api:8000
+    depends_on:
+      - api
+    restart: unless-stopped
+
   tests:
     <<: *backend
     profiles: ["test"]
