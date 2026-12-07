@@ -137,6 +137,9 @@ docker compose exec api alembic upgrade head
 
 ## How it works
 
+The full system design (data model, sync and booking flows, connectors, security, hosting and
+design decisions) is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). In short:
+
 ```
  Calendar edit / booking ──► Postgres ──► dispatcher ──► job queue ──► worker ──► OTA APIs
                                ▲                                         │
