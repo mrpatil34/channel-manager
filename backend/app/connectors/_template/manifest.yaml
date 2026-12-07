@@ -1,0 +1,21 @@
+# Copy this folder to app/connectors/<your_ota_id>/ and fill this in.
+# The folder name must not start with "_" or it will be ignored.
+id: your_ota_id
+name: Your OTA
+status: alpha           # alpha -> beta (one test hotel) -> ga
+description: One line about this OTA's API.
+
+auth:
+  fields:               # the UI and API validate credentials against this list
+    - { key: username, label: API username }
+    - { key: password, label: API password, secret: true }
+
+settings:
+  fields:
+    - { key: base_url, label: API base URL }
+
+capabilities:
+  restrictions: [closed, min_stay]   # anything else is dropped before sending
+  max_items_per_request: 100         # pushes are split into chunks of this size
+  max_future_days: 365               # dates further out are never sent
+  reservations: webhook              # or "pull"

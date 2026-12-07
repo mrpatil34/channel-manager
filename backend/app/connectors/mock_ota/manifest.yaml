@@ -1,0 +1,19 @@
+id: mock_ota
+name: Mock OTA
+status: ga
+description: Local fake OTA used for development and tests (see the mock-ota service).
+
+auth:
+  fields:
+    - { key: api_key, label: API key, secret: true }
+    - { key: webhook_secret, label: Webhook signing secret, secret: true }
+
+settings:
+  fields:
+    - { key: base_url, label: API base URL }
+
+capabilities:
+  restrictions: [closed, min_stay]
+  max_items_per_request: 200
+  max_future_days: 500
+  reservations: webhook

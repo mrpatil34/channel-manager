@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{OTA_NAME}} · mock OTA</title>
+<style>
+  :root { --line:#e3e6ea; --muted:#5d6672; --accent:#7a3cd6; --bad:#b42318; --ok:#18763f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:#1b1f24; background:#f6f5fa; }
+  header { display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center; padding:14px 20px; background:#fff; border-bottom:1px solid var(--line); }
+  header h1 { margin:0; font-size:18px; }
+  .tag { font-size:12px; color:var(--muted); }
+  main { padding:20px; display:grid; gap:16px; max-width:1200px; margin:0 auto; }
+  section { background:#fff; border:1px solid var(--line); border-radius:10px; padding:16px; }
+  h2 { margin:0 0 12px; font-size:15px; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--muted); }
+  label.inline { flex-direction:row; align-items:center; color:#1b1f24; font-size:13px; }
+  input, select { font:inherit; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  button { font:inherit; font-weight:500; border:0; border-radius:6px; padding:7px 14px; background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); border:1px solid var(--line); }
+  button.danger { background:var(--bad); }
+  .scroll { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:12px; }
+  th, td { border-bottom:1px solid var(--line); padding:6px 8px; text-align:center; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .closed { color:var(--muted); }
+  .zero { color:var(--bad); font-weight:600; }
+  .msg { margin:8px 0 0; font-size:13px; }
+  .msg.err { color:var(--bad); }
+  .msg.ok { color:var(--ok); }
+  .status-down { color:var(--bad); font-weight:600; }
+  .status-up { color:var(--ok); font-weight:600; }
+  ul.log { list-style:none; margin:0; padding:0; font-size:12px; max-height:260px; overflow:auto; }
+  ul.log li { padding:5px 0; border-top:1px solid var(--line); display:grid; grid-template-columns:70px 1fr; }
+  ul.log time { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>{{OTA_NAME}}</h1><div class="tag" id="hotel"></div></div>
+  <div class="row">
+    <span id="status"></span>
+    <button id="outage" class="secondary" type="button">Simulate outage</button>
+  </div>
+</header>
+<main>
+  <section>
+    <h2>Book a room as a guest</h2>
+    <div class="row">
+      <label>Room and rate<select id="b-room"></select></label>
+      <label>Check-in<input type="date" id="b-in"></label>
+      <label>Nights<input type="number" id="b-nights" value="2" min="1" max="14" style="width:70px"></label>
+      <label>Rooms<input type="number" id="b-rooms" value="1" min="1" max="5" style="width:70px"></label>
+      <label>Guest name<input id="b-guest" value="Rohan Mehta"></label>
+      <label class="inline"><input type="checkbox" id="b-force"> Ignore availability (stale OTA)</label>
+      <button id="b-go" type="button">Book</button>
+    </div>
+    <p class="msg" id="b-msg" hidden></p>
+  </section>
+
+  <section>
+    <h2>What this OTA currently shows guests (next 14 days)</h2>
+    <div class="scroll"><table id="ari"></table></div>
+  </section>
+
+  <section>
+    <h2>Bookings made here</h2>
+    <div class="scroll"><table id="bookings"></table></div>
+  </section>
+
+  <section>
+    <h2>Activity</h2>
+    <ul class="log" id="log"></ul>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let current = null;
+
+function fmtDate(iso) {
+  return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+}
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+async function post(url, body) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed');
+  return data;
+}
+
+function render(s) {
+  current = s;
+  $('hotel').textContent = `Hotel ID ${s.hotel_id} · webhooks waiting: ${s.webhooks_waiting}`;
+  $('status').className = s.down ? 'status-down' : 'status-up';
+  $('status').textContent = s.down ? 'API down (returns 503)' : 'API up';
+  $('outage').textContent = s.down ? 'End outage' : 'Simulate outage';
+
+  const sel = $('b-room');
+  if (!sel.options.length) {
+    s.rows.forEach((r) => sel.add(new Option(r.label, `${r.room_code}|${r.rate_code}`)));
+  }
+
+  let head = '<tr><th>Room · rate</th>' + s.dates.map((d) => `<th>${fmtDate(d)}</th>`).join('') + '</tr>';
+  let body = s.rows.map((r) => '<tr><td>' + esc(r.label) + '</td>' + r.cells.map((c) => {
+    if (!c) return '<td class="closed">no data</td>';
+    if (c.closed) return '<td class="closed">closed</td>';
+    const cls = c.available === 0 ? 'zero' : '';
+    const price = c.price === null ? '' : ` · ${Math.round(Number(c.price)).toLocaleString('en-IN')}`;
+    const min = c.min_stay && c.min_stay > 1 ? ` · min ${c.min_stay}` : '';
+    return `<td class="${cls}">${c.available} left${price}${min}</td>`;
+  }).join('') + '</tr>').join('');
+  $('ari').innerHTML = head + body;
+
+  const rows = s.bookings.map((b) => `<tr><td>${esc(b.id)}</td><td>${esc(b.guest.name)}</td><td>${b.rooms} × ${esc(b.room_code)}/${esc(b.rate_code)}</td><td>${fmtDate(b.check_in)} – ${fmtDate(b.check_out)}</td><td>${Math.round(Number(b.total)).toLocaleString('en-IN')} ${esc(b.currency)}</td><td>${esc(b.status)}</td><td>${b.status === 'confirmed' ? `<button class="danger" data-cancel="${esc(b.id)}" type="button">Cancel booking</button>` : ''}</td></tr>`).join('');
+  $('bookings').innerHTML = '<tr><th>Booking</th><th>Guest</th><th>Rooms</th><th>Stay</th><th>Total</th><th>Status</th><th></th></tr>' + (rows || '<tr><td colspan="7" class="closed">Bookings you make above appear here, and are sent to the channel manager.</td></tr>');
+
+  $('log').innerHTML = s.log.map((l) => `<li><time>${l.at}</time><span>${esc(l.message)}</span></li>`).join('');
+}
+
+async function refresh() {
+  try { render(await (await fetch('/admin/state')).json()); } catch (e) { /* retry on next tick */ }
+}
+
+function showMsg(text, ok) {
+  const m = $('b-msg');
+  m.hidden = false; m.textContent = text; m.className = 'msg ' + (ok ? 'ok' : 'err');
+}
+
+$('outage').addEventListener('click', async () => { await post('/admin/outage', { down: !current?.down }); refresh(); });
+
+$('b-go').addEventListener('click', async () => {
+  const [room_code, rate_code] = $('b-room').value.split('|');
+  const nights = Number($('b-nights').value), rooms = Number($('b-rooms').value);
+  if (!$('b-in').value) return showMsg('Pick a check-in date.', false);
+  if (!Number.isInteger(nights) || nights < 1 || nights > 14) return showMsg('Nights must be between 1 and 14.', false);
+  try {
+    const b = await post('/admin/bookings', { room_code, rate_code, check_in: $('b-in').value, nights, rooms, guest_name: $('b-guest').value || 'Guest', force: $('b-force').checked });
+    showMsg(`Booked ${b.id}. It is being sent to the channel manager.`, true);
+  } catch (e) { showMsg(e.message, false); }
+  refresh();
+});
+
+$('bookings').addEventListener('click', async (e) => {
+  const id = e.target.closest('[data-cancel]')?.dataset.cancel;
+  if (!id) return;
+  try { await post(`/admin/bookings/${encodeURIComponent(id)}/cancel`); } catch (err) { showMsg(err.message, false); }
+  refresh();
+});
+
+const tomorrow = new Date(Date.now() + 86400000);
+$('b-in').value = tomorrow.toISOString().slice(0, 10);
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

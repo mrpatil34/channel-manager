@@ -1,0 +1,130 @@
+# StayLink Channel Manager
+
+Keeps hotel availability, rates and restrictions in sync across OTAs (Booking.com, Expedia, ...)
+and pulls their reservations back in. Today it runs entirely on your laptop in Docker, with two fake
+OTAs ("FastStay" and "TripNest") so you can watch the whole flow end to end.
+
+## Run it
+
+Needs only Docker Desktop. Nothing is installed on your machine; every port is bound to `127.0.0.1`.
+
+```powershell
+cd channel-manager
+docker compose up -d        # first run builds images, ~2 minutes
+```
+
+| What | URL |
+| --- | --- |
+| Channel manager | http://localhost:5180 (sign in as `admin@example.com` / `ChangeMe123!`) |
+| API docs | http://localhost:8100/docs |
+| Fake OTA "FastStay" | http://localhost:8201 |
+| Fake OTA "TripNest" (15% markup, holds back 1 room) | http://localhost:8202 |
+| Postgres | `localhost:55432`, user `cm`, password `cm` |
+
+The first start creates the database, runs migrations and loads demo data (one hotel, two room types,
+three rate plans, two OTA connections and a few bookings). Code changes reload automatically.
+
+If `.env` is missing, copy `.env.example` to `.env` and replace each `replace-me` with a random value.
+
+## Try it
+
+1. Open the channel manager and a fake OTA side by side.
+2. **Change a rate or availability:** click cells in the calendar and save. Within a second or two
+   both OTA pages show the new values (TripNest with its markup and one room held back).
+3. **Take a booking:** book a room on FastStay. It appears under Reservations, and TripNest's
+   availability drops by one.
+4. **OTA outage:** press "Simulate outage" on TripNest, then change something in the calendar.
+   TripNest shows errors and retries with growing delays while FastStay keeps working. End the
+   outage and TripNest catches up on its own.
+5. **Overbooking:** on a sold-out night, book on an OTA with "Ignore availability" ticked (an OTA
+   that hadn't received the update yet). A red banner flags the overbooked night.
+6. **Cancel:** cancel the booking on the OTA and the rooms are released everywhere.
+
+Card numbers sent by OTAs are stripped before anything is stored.
+
+## Day-to-day commands
+
+```powershell
+docker compose ps                         # what's running
+docker compose logs -f api worker         # follow logs
+docker compose --profile test run --rm tests                   # backend tests (separate test DB)
+docker compose run --rm --no-deps api ruff check .             # lint
+docker compose run --rm --no-deps api ruff format .            # format
+docker compose run --rm --no-deps frontend npm run build       # type-check the frontend
+docker compose stop                       # stop, keep data
+docker compose down                       # remove containers, keep data
+docker compose down -v                    # remove containers AND delete all data
+```
+
+After changing `models.py`, create a migration and review it before committing:
+
+```powershell
+docker compose exec api alembic revision --autogenerate -m "describe the change"
+docker compose exec api alembic upgrade head
+```
+
+## How it works
+
+```
+ Calendar edit / booking ──► Postgres ──► dispatcher ──► job queue ──► worker ──► OTA APIs
+                               ▲                                         │
+ OTA webhook ──► API (verify, strip cards, store, 202) ──────────────────┘ (process booking)
+```
+
+- Every change to availability or rates writes a "pending push" row in the same transaction, so a
+  change is never lost even if a process crashes.
+- The **dispatcher** turns pending work into jobs once a second. Bursts of changes for the same OTA
+  are merged into one job, and only one job per OTA runs at a time.
+- The **worker** sends the *current* values (not deltas) to each OTA, split into chunks the OTA
+  accepts, and only clears the pending rows after the OTA confirms. Failures back off up to 5 minutes.
+- **Webhooks** are acknowledged immediately and processed in the background. Re-delivered messages
+  are ignored, and modifications and cancellations adjust the sold count.
+- A nightly job (02:00) re-sends everything as a safety net and prunes old sync history.
+- The job queue lives in Postgres ([Procrastinate](https://procrastinate.readthedocs.io)), so there
+  is no Redis or Kafka to run.
+
+```
+backend/
+  app/
+    connectors/       one folder per OTA (mock_ota = the fake OTAs, _template = copy for new ones)
+    routers/          HTTP endpoints
+    services/         business logic: ari.py, sync.py, reservations.py, sanitize.py
+    worker/           background jobs
+    dispatcher.py     turns pending work into jobs
+    models.py         database tables
+  alembic/            database migrations
+  tests/
+frontend/             React + TypeScript (Vite)
+mock-ota/             the fake OTA used locally
+```
+
+## Adding a new OTA
+
+1. Copy `backend/app/connectors/_template` to `backend/app/connectors/<ota_id>` (no leading `_`).
+2. Fill in `manifest.yaml`: credential fields, settings, supported restrictions, batch size.
+3. Implement the methods in `connector.py` (test credentials, fetch room/rate catalog, push ARI,
+   verify and parse webhooks). Use `ensure_allowed_url` before every outbound call.
+4. Add tests in `backend/tests/` with recorded OTA responses.
+5. It's picked up automatically and appears in the Channels page. Ship it as `alpha`, move to `beta`
+   with one real hotel, then `ga`.
+
+Outbound calls are only allowed to hosts listed in `ALLOWED_OTA_HOSTS`, so local and staging can
+never reach a real OTA by accident.
+
+## Workflow
+
+- `main` is always deployable. Work on short-lived branches (`feature/...`, `fix/...`).
+- Test locally (`docker compose`), open a pull request; CI runs lint, tests, a migration check and
+  the frontend build.
+- Merge to `main` deploys to staging; tagging a release (`v1.2.0`) deploys the same build to production.
+
+## Moving to a server later
+
+Use a Linux VPS: **Ubuntu 24.04 LTS**, 2 vCPU / 4 GB RAM is plenty to start. The containers already
+run Linux, so the same images run unchanged. What changes for production:
+
+- A production compose file without `--reload`, source mounts or the test/mock services, with the
+  frontend served as static files from `npm run build`.
+- HTTPS in front (Caddy handles certificates automatically), `COOKIE_SECURE=true`.
+- `ENVIRONMENT=production`, fresh secrets, no demo seed, real OTA hosts in `ALLOWED_OTA_HOSTS`.
+- Nightly `pg_dump` backups copied off the server, uptime monitoring and error tracking (Sentry).

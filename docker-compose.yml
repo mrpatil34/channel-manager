@@ -1,0 +1,125 @@
+name: channel-manager
+
+# Every port is bound to 127.0.0.1, so nothing is reachable from other machines.
+
+x-backend: &backend
+  build:
+    context: ./backend
+    args:
+      INSTALL_DEV: "true"
+  env_file: .env
+  environment: &backend-env
+    DATABASE_URL: postgresql+psycopg://cm:cm@db:5432/channel_manager
+    ALLOWED_OTA_HOSTS: '["mock-ota-faststay", "mock-ota-tripnest"]'
+    WATCHFILES_FORCE_POLLING: "true"
+  volumes:
+    - ./backend:/app
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+  restart: unless-stopped
+
+x-mock-ota: &mock-ota
+  build: ./mock-ota
+  restart: unless-stopped
+  depends_on:
+    - api
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: cm
+      POSTGRES_PASSWORD: cm
+      POSTGRES_DB: channel_manager
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/scripts/create-test-db.sql:/docker-entrypoint-initdb.d/create-test-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cm -d channel_manager"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+
+  migrate:
+    <<: *backend
+    command: python -m app.bootstrap
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "127.0.0.1:8100:8000"
+
+  worker:
+    <<: *backend
+    command: >
+      watchfiles --filter python
+      "procrastinate --app=app.worker.procrastinate_app.app worker --concurrency=10 --delete-jobs=successful"
+      app
+
+  dispatcher:
+    <<: *backend
+    command: watchfiles --filter python "python -m app.dispatcher" app
+
+  mock-ota-faststay:
+    <<: *mock-ota
+    environment:
+      OTA_NAME: FastStay
+      BOOKING_PREFIX: FS
+      HOTEL_ID: FS-1001
+      API_KEY: ${MOCK_FASTSTAY_API_KEY}
+      WEBHOOK_SECRET: ${MOCK_FASTSTAY_WEBHOOK_SECRET}
+      CALLBACK_URL: http://api:8000/webhooks/mock_ota
+    ports:
+      - "127.0.0.1:8201:8000"
+
+  mock-ota-tripnest:
+    <<: *mock-ota
+    environment:
+      OTA_NAME: TripNest
+      BOOKING_PREFIX: TN
+      HOTEL_ID: TN-2001
+      API_KEY: ${MOCK_TRIPNEST_API_KEY}
+      WEBHOOK_SECRET: ${MOCK_TRIPNEST_WEBHOOK_SECRET}
+      CALLBACK_URL: http://api:8000/webhooks/mock_ota
+    ports:
+      - "127.0.0.1:8202:8000"
+
+  frontend:
+    build: ./frontend
+    environment:
+      API_PROXY_TARGET: http://api:8000
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    ports:
+      - "127.0.0.1:5180:5173"
+    depends_on:
+      - api
+    restart: unless-stopped
+
+  tests:
+    <<: *backend
+    profiles: ["test"]
+    command: pytest
+    environment:
+      <<: *backend-env
+      ENVIRONMENT: test
+      DATABASE_URL: postgresql+psycopg://cm:cm@db:5432/channel_manager_test
+      ALLOWED_OTA_HOSTS: '["fake-ota.test"]'
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  pgdata:
+  frontend_node_modules:
