@@ -104,7 +104,62 @@ export interface Connection {
   pending_changes: number
   markup_pct: number
   availability_buffer: number
+  settings: Record<string, string>
   mappings: Mapping[]
+}
+
+export interface FieldSpec {
+  key: string
+  label: string
+  secret: boolean
+}
+
+export interface Connector {
+  id: string
+  name: string
+  status: string
+  description: string
+  auth_fields: FieldSpec[]
+  settings_fields: FieldSpec[]
+  restrictions: string[]
+  reservations: string
+}
+
+export interface RoomType {
+  id: string
+  code: string
+  name: string
+  total_units: number
+}
+
+export interface RatePlan {
+  id: string
+  room_type_id: string
+  code: string
+  name: string
+}
+
+export interface PropertyDetail extends Property {
+  room_types: RoomType[]
+  rate_plans: RatePlan[]
+}
+
+export interface CatalogRoom {
+  code: string
+  name: string
+  rates: { code: string; name: string }[]
+}
+
+export interface MappingSuggestion {
+  rate_plan_id: string
+  ext_room_code: string
+  ext_rate_code: string
+  score: number
+}
+
+export interface Catalog {
+  rooms: CatalogRoom[]
+  suggestions: MappingSuggestion[]
 }
 
 export interface SyncEvent {

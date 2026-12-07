@@ -90,6 +90,8 @@ def _describe(items: list[ARIItem]) -> str:
     dates = sorted({i.stay_date for i in items})
     if len(dates) == 1:
         return f"{dates[0]:%d %b}"
+    if dates[0].year != dates[-1].year:
+        return f"{dates[0]:%d %b %Y} to {dates[-1]:%d %b %Y}"
     return f"{dates[0]:%d %b} to {dates[-1]:%d %b}"
 
 

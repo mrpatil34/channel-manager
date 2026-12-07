@@ -10,7 +10,7 @@ auth:
 
 settings:
   fields:
-    - { key: base_url, label: API base URL }
+    - { key: base_url, label: "API base URL (locally: http://mock-ota-faststay:8000 or http://mock-ota-tripnest:8000)" }
 
 capabilities:
   restrictions: [closed, min_stay]

@@ -21,6 +21,15 @@ from app.timeutil import today
 PASSWORD = "correct-horse-battery"
 
 
+async def login(client) -> str:
+    """Signs in the make_setup owner and returns the CSRF token."""
+    response = await client.post(
+        "/api/auth/login", json={"email": "owner@example.com", "password": PASSWORD}
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["csrf_token"]
+
+
 @dataclass
 class Setup:
     org: Organization

@@ -54,6 +54,8 @@ export function Calendar({ property }: { property: Property }) {
       {error && <div className="banner error">{error}</div>}
       {!grid ? (
         <p className="muted">Loading…</p>
+      ) : grid.room_types.length === 0 ? (
+        <p className="muted">This hotel has no rooms yet. Add them under Hotel setup.</p>
       ) : (
         <>
           <p className="muted small">Select any cell to change that day, or a range of days.</p>

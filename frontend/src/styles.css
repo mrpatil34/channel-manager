@@ -38,6 +38,7 @@ button {
   font: inherit;
 }
 
+input[type='text'],
 input[type='number'],
 input[type='date'],
 input[type='email'],
@@ -468,6 +469,151 @@ select {
   .channel {
     grid-template-columns: 1fr;
   }
+}
+
+.channel-panel {
+  grid-column: 1 / -1;
+}
+
+/* Forms and setup */
+input:disabled {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.fields label.grow {
+  flex: 1 1 220px;
+}
+
+.fields input.short {
+  width: 90px;
+}
+
+label.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  max-width: 360px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.actions.end {
+  align-self: flex-end;
+}
+
+.btn.small {
+  padding: 3px 10px;
+  font-size: 12px;
+}
+
+.btn.danger {
+  background: var(--bad);
+}
+
+.danger-text,
+.btn.ghost.danger-text {
+  color: var(--bad);
+}
+
+.panel {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+}
+
+.room-block {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.room-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.plan-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.plan-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0 6px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.plan-list .full {
+  flex-basis: 100%;
+}
+
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.steps li {
+  padding: 4px 12px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.steps li.done {
+  color: var(--ok);
+}
+
+.steps li[aria-current='step'] {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.danger-zone {
+  border-color: #f1c4be;
+}
+
+.mapping-table select {
+  min-width: 300px;
+  max-width: 100%;
 }
 
 /* Sync log */

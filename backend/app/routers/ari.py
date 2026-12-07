@@ -117,7 +117,7 @@ async def update_ari(
         updated_days = await ari.apply_updates(db, prop, body.updates)
     except ari.ARIValidationError as exc:
         await db.rollback()
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from None
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from None
     audit(
         db,
         prop.organization_id,

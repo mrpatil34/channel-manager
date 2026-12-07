@@ -3,29 +3,11 @@ import hmac
 import json
 from datetime import timedelta
 
-import httpx
-import pytest
 from sqlalchemy import select
 
-from app.main import app
 from app.models import InboundMessage
 from app.timeutil import today
-from tests.factories import PASSWORD, make_setup
-
-
-@pytest.fixture
-async def client():
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
-
-
-async def _login(client) -> str:
-    response = await client.post(
-        "/api/auth/login", json={"email": "owner@example.com", "password": PASSWORD}
-    )
-    assert response.status_code == 200, response.text
-    return response.json()["csrf_token"]
+from tests.factories import login, make_setup
 
 
 async def test_wrong_password_is_rejected(db, client, fake_connector):
@@ -42,7 +24,7 @@ async def test_requests_without_session_are_rejected(client):
 
 async def test_writes_require_csrf_token(db, client, fake_connector):
     s = await make_setup(db)
-    csrf = await _login(client)
+    csrf = await login(client)
     body = {
         "updates": [
             {
@@ -65,7 +47,7 @@ async def test_writes_require_csrf_token(db, client, fake_connector):
 
 async def test_other_users_cannot_see_the_property(db, client, fake_connector):
     s = await make_setup(db)
-    await _login(client)
+    await login(client)
     assert (await client.get(f"/api/properties/{s.prop.id}")).status_code == 200
     other = "00000000-0000-0000-0000-000000000000"
     assert (await client.get(f"/api/properties/{other}")).status_code == 404

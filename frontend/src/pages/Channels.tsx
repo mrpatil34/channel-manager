@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { api } from '../api'
+import { ConnectChannelForm, ConnectionSettingsForm, MappingEditor } from '../components/ChannelForms'
 import { timeAgo } from '../format'
 import { usePolling } from '../hooks'
 import type { Connection, Property } from '../types'
@@ -10,6 +11,8 @@ const STATUS_TEXT: Record<Connection['sync_status'], string> = {
   pending: 'Waiting for first sync',
 }
 
+type Panel = { connectionId: string; kind: 'mapping' | 'settings' } | null
+
 export function Channels({ property }: { property: Property }) {
   const load = useCallback(
     () => api<Connection[]>(`/properties/${property.id}/connections`),
@@ -17,6 +20,8 @@ export function Channels({ property }: { property: Property }) {
   )
   const { data, error, refresh } = usePolling(load, 2000)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [connecting, setConnecting] = useState(false)
+  const [panel, setPanel] = useState<Panel>(null)
 
   const act = async (path: string, method: string, body?: unknown) => {
     setActionError(null)
@@ -28,18 +33,54 @@ export function Channels({ property }: { property: Property }) {
     }
   }
 
+  const disconnect = (c: Connection) => {
+    const ok = window.confirm(
+      `Disconnect ${c.display_name}?\n\nUpdates stop immediately. Close or remove the hotel on ` +
+        `${c.connector_name} too, or it keeps selling the last availability it received. ` +
+        `Past bookings from this channel are removed from this app.`,
+    )
+    if (ok) void act(`/connections/${c.id}`, 'DELETE')
+  }
+
+  const toggle = (connectionId: string, kind: 'mapping' | 'settings') =>
+    setPanel((p) => (p?.connectionId === connectionId && p.kind === kind ? null : { connectionId, kind }))
+
+  const closePanel = () => {
+    setPanel(null)
+    void refresh()
+  }
+
   return (
     <section className="card">
       <div className="toolbar">
         <h2>Connected channels</h2>
+        {!connecting && (
+          <button type="button" className="btn" onClick={() => setConnecting(true)}>
+            + Connect a channel
+          </button>
+        )}
       </div>
       {(error || actionError) && <div className="banner error">{actionError ?? error}</div>}
+      {connecting && (
+        <ConnectChannelForm
+          property={property}
+          onCancel={() => setConnecting(false)}
+          onConnected={(c) => {
+            setConnecting(false)
+            setPanel({ connectionId: c.id, kind: 'mapping' })
+            void refresh()
+          }}
+        />
+      )}
       {!data ? (
         <p className="muted">Loading…</p>
+      ) : data.length === 0 ? (
+        !connecting && <p className="muted">No channels yet. Connect an OTA to start sending availability and rates.</p>
       ) : (
         <div className="channel-list">
           {data.map((c) => {
             const state = c.status === 'paused' ? 'paused' : c.sync_status
+            const open = panel?.connectionId === c.id ? panel.kind : null
             return (
               <div className="channel" key={c.id} data-state={state}>
                 <div className="channel-main">
@@ -56,6 +97,11 @@ export function Channels({ property }: { property: Property }) {
                       <span className="muted"> · {c.pending_changes} changes waiting</span>
                     )}
                   </div>
+                  {c.mappings.length === 0 && (
+                    <div className="error-text small">
+                      No rooms mapped, so nothing is sent to this OTA. Open Room mapping to fix it.
+                    </div>
+                  )}
                   {c.last_error && c.sync_status === 'error' && (
                     <div className="error-text small">
                       {c.last_error}
@@ -96,7 +142,36 @@ export function Channels({ property }: { property: Property }) {
                   >
                     Resync all dates
                   </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    aria-expanded={open === 'mapping'}
+                    onClick={() => toggle(c.id, 'mapping')}
+                  >
+                    Room mapping
+                  </button>
+                  <button
+                    type="button"
+                    className="btn ghost"
+                    aria-expanded={open === 'settings'}
+                    onClick={() => toggle(c.id, 'settings')}
+                  >
+                    Settings
+                  </button>
+                  <button type="button" className="btn ghost danger-text" onClick={() => disconnect(c)}>
+                    Disconnect
+                  </button>
                 </div>
+                {open === 'mapping' && (
+                  <div className="channel-panel">
+                    <MappingEditor property={property} connection={c} onSaved={closePanel} onCancel={() => setPanel(null)} />
+                  </div>
+                )}
+                {open === 'settings' && (
+                  <div className="channel-panel">
+                    <ConnectionSettingsForm connection={c} onSaved={closePanel} onCancel={() => setPanel(null)} />
+                  </div>
+                )}
               </div>
             )
           })}

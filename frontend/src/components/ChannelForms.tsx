@@ -1,0 +1,476 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { api } from '../api'
+import type { Catalog, Connection, Connector, FieldSpec, Property, PropertyDetail } from '../types'
+
+let connectorsCache: Promise<Connector[]> | null = null
+
+function loadConnectors(): Promise<Connector[]> {
+  connectorsCache ??= api<Connector[]>('/connectors').catch((e) => {
+    connectorsCache = null
+    throw e
+  })
+  return connectorsCache
+}
+
+function useConnectors() {
+  const [connectors, setConnectors] = useState<Connector[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    loadConnectors()
+      .then(setConnectors)
+      .catch((e) => setError((e as Error).message))
+  }, [])
+  return { connectors, error }
+}
+
+function FieldInputs({
+  fields,
+  values,
+  onChange,
+  keepBlank,
+}: {
+  fields: FieldSpec[]
+  values: Record<string, string>
+  onChange: (key: string, value: string) => void
+  keepBlank?: boolean
+}) {
+  return (
+    <>
+      {fields.map((f) => (
+        <label key={f.key} className="grow">
+          {f.label}
+          <input
+            type={f.secret ? 'password' : 'text'}
+            value={values[f.key] ?? ''}
+            autoComplete="off"
+            placeholder={keepBlank && f.secret ? 'Leave blank to keep the current value' : undefined}
+            onChange={(e) => onChange(f.key, e.target.value)}
+          />
+        </label>
+      ))}
+    </>
+  )
+}
+
+function RulesInputs({
+  markup,
+  buffer,
+  setMarkup,
+  setBuffer,
+}: {
+  markup: string
+  buffer: string
+  setMarkup: (v: string) => void
+  setBuffer: (v: string) => void
+}) {
+  return (
+    <>
+      <label>
+        Price markup (%)
+        <input type="number" min={-50} max={200} step="any" value={markup} onChange={(e) => setMarkup(e.target.value)} />
+      </label>
+      <label>
+        Rooms to hold back
+        <input type="number" min={0} max={100} value={buffer} onChange={(e) => setBuffer(e.target.value)} />
+      </label>
+    </>
+  )
+}
+
+function rulesError(markup: string, buffer: string): string | null {
+  const m = Number(markup)
+  const b = Number(buffer)
+  if (!Number.isFinite(m) || m < -50 || m > 200) return 'Markup must be between -50% and 200%.'
+  if (!Number.isInteger(b) || b < 0 || b > 100) return 'Rooms to hold back must be a whole number from 0 to 100.'
+  return null
+}
+
+export function ConnectChannelForm({
+  property,
+  onConnected,
+  onCancel,
+}: {
+  property: Property
+  onConnected: (connection: Connection) => void
+  onCancel: () => void
+}) {
+  const { connectors, error: loadError } = useConnectors()
+  const [connectorId, setConnectorId] = useState('')
+  const [displayName, setDisplayName] = useState('')
+  const [hotelId, setHotelId] = useState('')
+  const [credentials, setCredentials] = useState<Record<string, string>>({})
+  const [settings, setSettings] = useState<Record<string, string>>({})
+  const [markup, setMarkup] = useState('0')
+  const [buffer, setBuffer] = useState('0')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const connector = connectors?.find((c) => c.id === connectorId) ?? null
+
+  useEffect(() => {
+    if (connectors?.length === 1 && !connectorId) {
+      setConnectorId(connectors[0].id)
+      setDisplayName(connectors[0].name)
+    }
+  }, [connectors, connectorId])
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!connector) return setError('Choose an OTA.')
+    if (!displayName.trim()) return setError('Enter a name for this channel.')
+    if (!hotelId.trim()) return setError(`Enter the hotel ID ${connector.name} gave you.`)
+    const missing = [...connector.auth_fields.filter((f) => !credentials[f.key]), ...connector.settings_fields.filter((f) => !settings[f.key])]
+    if (missing.length) return setError(`Fill in: ${missing.map((f) => f.label).join(', ')}.`)
+    const rules = rulesError(markup, buffer)
+    if (rules) return setError(rules)
+
+    setBusy(true)
+    setError(null)
+    try {
+      onConnected(
+        await api<Connection>(`/properties/${property.id}/connections`, {
+          method: 'POST',
+          body: {
+            connector_id: connector.id,
+            display_name: displayName.trim(),
+            external_hotel_id: hotelId.trim(),
+            credentials,
+            settings,
+            markup_pct: Number(markup),
+            availability_buffer: Number(buffer),
+          },
+        }),
+      )
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="stack panel" onSubmit={submit}>
+      <h3>Connect a channel</h3>
+      {loadError && <p className="error-text">{loadError}</p>}
+      <div className="fields">
+        <label>
+          OTA
+          <select
+            value={connectorId}
+            onChange={(e) => {
+              const next = connectors?.find((c) => c.id === e.target.value)
+              setConnectorId(e.target.value)
+              setCredentials({})
+              setSettings({})
+              if (next) setDisplayName(next.name)
+            }}
+          >
+            <option value="">Choose…</option>
+            {connectors?.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+                {c.status !== 'ga' ? ` (${c.status})` : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grow">
+          Name shown in this app
+          <input type="text" value={displayName} maxLength={200} onChange={(e) => setDisplayName(e.target.value)} />
+        </label>
+        <label className="grow">
+          Hotel ID on the OTA
+          <input type="text" value={hotelId} maxLength={128} onChange={(e) => setHotelId(e.target.value)} />
+        </label>
+      </div>
+      {connector && (
+        <>
+          {connector.description && <p className="muted small">{connector.description}</p>}
+          <div className="fields">
+            <FieldInputs
+              fields={connector.auth_fields}
+              values={credentials}
+              onChange={(k, v) => setCredentials((c) => ({ ...c, [k]: v }))}
+            />
+            <FieldInputs
+              fields={connector.settings_fields}
+              values={settings}
+              onChange={(k, v) => setSettings((s) => ({ ...s, [k]: v }))}
+            />
+          </div>
+          <div className="fields">
+            <RulesInputs markup={markup} buffer={buffer} setMarkup={setMarkup} setBuffer={setBuffer} />
+          </div>
+          <p className="muted small">
+            The credentials are checked with the OTA before saving and stored encrypted. Markup
+            raises every price sent to this OTA; held-back rooms are never offered on it.
+          </p>
+        </>
+      )}
+      {error && <p className="error-text">{error}</p>}
+      <div className="actions">
+        <button type="submit" className="btn" disabled={busy || !connector}>
+          {busy ? 'Checking credentials…' : 'Connect'}
+        </button>
+        <button type="button" className="btn ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+export function ConnectionSettingsForm({
+  connection,
+  onSaved,
+  onCancel,
+}: {
+  connection: Connection
+  onSaved: () => void
+  onCancel: () => void
+}) {
+  const { connectors, error: loadError } = useConnectors()
+  const connector = connectors?.find((c) => c.id === connection.connector_id) ?? null
+  const [displayName, setDisplayName] = useState(connection.display_name)
+  const [markup, setMarkup] = useState(String(connection.markup_pct))
+  const [buffer, setBuffer] = useState(String(connection.availability_buffer))
+  const [credentials, setCredentials] = useState<Record<string, string>>({})
+  const [settings, setSettings] = useState<Record<string, string>>(connection.settings)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!displayName.trim()) return setError('Enter a name for this channel.')
+    const rules = rulesError(markup, buffer)
+    if (rules) return setError(rules)
+    const changedCredentials = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v))
+    const settingsChanged = Object.entries(settings).some(([k, v]) => connection.settings[k] !== v)
+
+    setBusy(true)
+    setError(null)
+    try {
+      await api(`/connections/${connection.id}`, {
+        method: 'PATCH',
+        body: {
+          display_name: displayName.trim(),
+          markup_pct: Number(markup),
+          availability_buffer: Number(buffer),
+          ...(Object.keys(changedCredentials).length ? { credentials: changedCredentials } : {}),
+          ...(settingsChanged ? { settings } : {}),
+        },
+      })
+      onSaved()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <form className="stack panel" onSubmit={submit}>
+      <h3>Channel settings</h3>
+      {loadError && <p className="error-text">{loadError}</p>}
+      <div className="fields">
+        <label className="grow">
+          Name shown in this app
+          <input type="text" value={displayName} maxLength={200} onChange={(e) => setDisplayName(e.target.value)} />
+        </label>
+        <RulesInputs markup={markup} buffer={buffer} setMarkup={setMarkup} setBuffer={setBuffer} />
+      </div>
+      {connector && (
+        <div className="fields">
+          <FieldInputs
+            fields={connector.auth_fields}
+            values={credentials}
+            onChange={(k, v) => setCredentials((c) => ({ ...c, [k]: v }))}
+            keepBlank
+          />
+          <FieldInputs
+            fields={connector.settings_fields}
+            values={settings}
+            onChange={(k, v) => setSettings((s) => ({ ...s, [k]: v }))}
+          />
+        </div>
+      )}
+      <p className="muted small">
+        New credentials are checked with the OTA before they're saved. Changing markup or held-back
+        rooms re-sends every date.
+      </p>
+      {error && <p className="error-text">{error}</p>}
+      <div className="actions">
+        <button type="submit" className="btn" disabled={busy}>
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+        <button type="button" className="btn ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  )
+}
+
+const NOT_SENT = ''
+
+export function MappingEditor({
+  property,
+  connection,
+  onSaved,
+  onCancel,
+}: {
+  property: Property
+  connection: Connection
+  onSaved: () => void
+  onCancel: () => void
+}) {
+  const [detail, setDetail] = useState<PropertyDetail | null>(null)
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [choice, setChoice] = useState<Record<string, string>>({})
+  const [suggested, setSuggested] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    Promise.all([
+      api<PropertyDetail>(`/properties/${property.id}`),
+      api<Catalog>(`/connections/${connection.id}/catalog`),
+    ])
+      .then(([d, c]) => {
+        if (cancelled) return
+        setDetail(d)
+        setCatalog(c)
+        const initial: Record<string, string> = {}
+        if (connection.mappings.length) {
+          for (const m of connection.mappings) initial[m.rate_plan_id] = `${m.ext_room_code}|${m.ext_rate_code}`
+        } else {
+          for (const s of c.suggestions) initial[s.rate_plan_id] = `${s.ext_room_code}|${s.ext_rate_code}`
+          setSuggested(c.suggestions.length > 0)
+        }
+        setChoice(initial)
+      })
+      .catch((e) => !cancelled && setError((e as Error).message))
+    return () => {
+      cancelled = true
+    }
+    // Load once per opening; later polling updates to `connection` must not reset the form.
+  }, [property.id, connection.id])
+
+  const options = useMemo(
+    () =>
+      (catalog?.rooms ?? []).flatMap((room) =>
+        room.rates.map((rate) => ({
+          value: `${room.code}|${rate.code}`,
+          label: `${room.name} · ${rate.name} (${room.code}/${rate.code})`,
+        })),
+      ),
+    [catalog],
+  )
+
+  const problem = useMemo(() => {
+    if (!detail) return null
+    const byTarget = new Map<string, string>()
+    const roomOwner = new Map<string, string>()
+    for (const plan of detail.rate_plans) {
+      const target = choice[plan.id]
+      if (!target) continue
+      const other = byTarget.get(target)
+      if (other) return `${other} and ${plan.name} point at the same OTA room and rate. Pick a different one for one of them.`
+      byTarget.set(target, plan.name)
+      const room = target.split('|')[0]
+      const owner = roomOwner.get(room)
+      if (owner && owner !== plan.room_type_id)
+        return `OTA room ${room} is used by two of your room types. Each OTA room can only get availability from one room type.`
+      roomOwner.set(room, plan.room_type_id)
+    }
+    return null
+  }, [choice, detail])
+
+  const save = async () => {
+    if (problem) return setError(problem)
+    setBusy(true)
+    setError(null)
+    try {
+      const mappings = Object.entries(choice)
+        .filter(([, v]) => v)
+        .map(([rate_plan_id, v]) => {
+          const [ext_room_code, ext_rate_code] = v.split('|')
+          return { rate_plan_id, ext_room_code, ext_rate_code }
+        })
+      await api(`/connections/${connection.id}/mappings`, { method: 'PUT', body: { mappings } })
+      onSaved()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack panel">
+      <h3>Room mapping for {connection.display_name}</h3>
+      <p className="muted small">
+        Match each of your rate plans to the room and rate it is listed as on {connection.connector_name}.
+        Saving sends all dates for the mapped rooms.
+      </p>
+      {error && <p className="error-text">{error}</p>}
+      {!detail || !catalog ? (
+        !error && <p className="muted">Loading rooms from {connection.connector_name}…</p>
+      ) : detail.rate_plans.length === 0 ? (
+        <p className="muted">This hotel has no rate plans yet. Add them under Hotel setup first.</p>
+      ) : (
+        <>
+          {suggested && <p className="ok-text small">We've pre-filled the closest matches by name. Check them before saving.</p>}
+          <table className="plan-table mapping-table">
+            <thead>
+              <tr>
+                <th scope="col">Your rate plan</th>
+                <th scope="col">On {connection.connector_name}</th>
+              </tr>
+            </thead>
+            {detail.room_types.map((rt) => (
+              <tbody key={rt.id}>
+                {detail.rate_plans
+                  .filter((p) => p.room_type_id === rt.id)
+                  .map((plan) => (
+                    <tr key={plan.id}>
+                      <th scope="row">
+                        {rt.name} · {plan.name}
+                      </th>
+                      <td>
+                        <select
+                          aria-label={`${rt.name} ${plan.name} on ${connection.connector_name}`}
+                          value={choice[plan.id] ?? NOT_SENT}
+                          onChange={(e) => {
+                            setChoice((c) => ({ ...c, [plan.id]: e.target.value }))
+                            setError(null)
+                          }}
+                        >
+                          <option value={NOT_SENT}>Not sold on this OTA</option>
+                          {options.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            ))}
+          </table>
+          {problem && <p className="error-text small">{problem}</p>}
+        </>
+      )}
+      <div className="actions">
+        <button type="button" className="btn" onClick={save} disabled={busy || !detail || !catalog || Boolean(problem)}>
+          {busy ? 'Saving…' : 'Save mapping'}
+        </button>
+        <button type="button" className="btn ghost" onClick={onCancel}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}

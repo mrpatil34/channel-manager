@@ -42,6 +42,7 @@
 <header>
   <div><h1>{{OTA_NAME}}</h1><div class="tag" id="hotel"></div></div>
   <div class="row">
+    <label class="inline">Hotel&nbsp;<select id="hotel-select"></select></label>
     <span id="status"></span>
     <button id="outage" class="secondary" type="button">Simulate outage</button>
   </div>
@@ -79,6 +80,7 @@
 <script>
 const $ = (id) => document.getElementById(id);
 let current = null;
+let hotel = new URLSearchParams(location.search).get('hotel');
 
 function fmtDate(iso) {
   return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
@@ -98,6 +100,14 @@ function render(s) {
   $('status').className = s.down ? 'status-down' : 'status-up';
   $('status').textContent = s.down ? 'API down (returns 503)' : 'API up';
   $('outage').textContent = s.down ? 'End outage' : 'Simulate outage';
+
+  hotel = s.hotel_id;
+  const hotels = $('hotel-select');
+  if (hotels.options.length !== s.hotels.length) {
+    hotels.innerHTML = '';
+    s.hotels.forEach((h) => hotels.add(new Option(h, h)));
+  }
+  hotels.value = s.hotel_id;
 
   const sel = $('b-room');
   if (!sel.options.length) {
@@ -122,8 +132,20 @@ function render(s) {
 }
 
 async function refresh() {
-  try { render(await (await fetch('/admin/state')).json()); } catch (e) { /* retry on next tick */ }
+  const query = hotel ? `?hotel=${encodeURIComponent(hotel)}` : '';
+  try {
+    const res = await fetch(`/admin/state${query}`);
+    if (res.status === 404 && hotel) { hotel = null; return refresh(); }  // forgotten after a restart
+    render(await res.json());
+  } catch (e) { /* retry on next tick */ }
 }
+
+$('hotel-select').addEventListener('change', (e) => {
+  hotel = e.target.value;
+  history.replaceState(null, '', `?hotel=${encodeURIComponent(hotel)}`);
+  $('b-msg').hidden = true;
+  refresh();
+});
 
 function showMsg(text, ok) {
   const m = $('b-msg');
@@ -138,7 +160,7 @@ $('b-go').addEventListener('click', async () => {
   if (!$('b-in').value) return showMsg('Pick a check-in date.', false);
   if (!Number.isInteger(nights) || nights < 1 || nights > 14) return showMsg('Nights must be between 1 and 14.', false);
   try {
-    const b = await post('/admin/bookings', { room_code, rate_code, check_in: $('b-in').value, nights, rooms, guest_name: $('b-guest').value || 'Guest', force: $('b-force').checked });
+    const b = await post('/admin/bookings', { hotel_id: hotel, room_code, rate_code, check_in: $('b-in').value, nights, rooms, guest_name: $('b-guest').value || 'Guest', force: $('b-force').checked });
     showMsg(`Booked ${b.id}. It is being sent to the channel manager.`, true);
   } catch (e) { showMsg(e.message, false); }
   refresh();

@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,13 +15,15 @@ from app.models import (
     ChannelMapping,
     PendingPush,
     RatePlan,
+    Reservation,
     RoomType,
     SyncEvent,
 )
-from app.security import encrypt_json
+from app.security import decrypt_json, encrypt_json
 from app.services import ari, mapping
 from app.services.audit import audit
 from app.services.sync import context_for
+from app.timeutil import today
 
 router = APIRouter(prefix="/api", tags=["channels"])
 
@@ -66,8 +68,35 @@ async def _connection_out(db: AsyncSession, conn: ChannelConnection) -> schemas.
         pending_changes=pending,
         markup_pct=float(conn.markup_pct),
         availability_buffer=conn.availability_buffer,
+        settings={k: str(v) for k, v in (conn.settings or {}).items()},
         mappings=[schemas.MappingOut.model_validate(m) for m in mappings],
     )
+
+
+def _check_fields(
+    manifest: Manifest, credentials: dict[str, str], settings: dict[str, str]
+) -> None:
+    for spec, values in ((manifest.auth_fields, credentials), (manifest.settings_fields, settings)):
+        expected = {f.key for f in spec}
+        missing = [f.label for f in spec if not values.get(f.key)]
+        unknown = sorted(set(values) - expected)
+        if missing:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"Fill in: {', '.join(missing)}."
+            )
+        if unknown:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT, f"Unknown fields: {', '.join(unknown)}."
+            )
+
+
+async def _test_connection(connector, ctx: ConnectionContext) -> None:
+    try:
+        await connector.test_connection(ctx)
+    except ConnectorError as exc:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, f"Could not connect to {connector.manifest.name}: {exc}"
+        ) from None
 
 
 @router.get("/connectors", response_model=list[schemas.ConnectorOut])
@@ -103,34 +132,15 @@ async def create_connection(
     if connector is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"Unknown connector {body.connector_id}.")
 
-    manifest = connector.manifest
-    for spec, values in (
-        (manifest.auth_fields, body.credentials),
-        (manifest.settings_fields, body.settings),
-    ):
-        expected = {f.key for f in spec}
-        missing = [f.label for f in spec if not values.get(f.key)]
-        unknown = sorted(set(values) - expected)
-        if missing:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, f"Fill in: {', '.join(missing)}."
-            )
-        if unknown:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, f"Unknown fields: {', '.join(unknown)}."
-            )
-
-    ctx = ConnectionContext(
-        external_hotel_id=body.external_hotel_id,
-        credentials=body.credentials,
-        settings=body.settings,
+    _check_fields(connector.manifest, body.credentials, body.settings)
+    await _test_connection(
+        connector,
+        ConnectionContext(
+            external_hotel_id=body.external_hotel_id,
+            credentials=body.credentials,
+            settings=body.settings,
+        ),
     )
-    try:
-        await connector.test_connection(ctx)
-    except ConnectorError as exc:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST, f"Could not connect to {manifest.name}: {exc}"
-        ) from None
 
     conn = ChannelConnection(
         property_id=prop.id,
@@ -165,7 +175,34 @@ async def update_connection(
     connection_id: uuid.UUID, body: schemas.ConnectionPatch, auth: Auth, db: DB
 ) -> schemas.ConnectionOut:
     conn = await load_connection(db, connection_id, auth.user.id, write=True)
-    changes = body.model_dump(exclude_none=True)
+    changes = body.model_dump(exclude_none=True, exclude={"credentials", "settings"})
+    if body.credentials is not None or body.settings is not None:
+        connector = registry.get(conn.connector_id)
+        manifest = connector.manifest
+        auth_keys = {f.key for f in manifest.auth_fields}
+        settings_keys = {f.key for f in manifest.settings_fields}
+        # Stored keys the manifest no longer declares are dropped rather than blocking the edit.
+        stored_credentials = decrypt_json(conn.credentials_encrypted)
+        credentials = {
+            **{k: v for k, v in stored_credentials.items() if k in auth_keys},
+            **{k: v for k, v in (body.credentials or {}).items() if v},
+        }
+        settings = {
+            **{k: v for k, v in (conn.settings or {}).items() if k in settings_keys},
+            **{k: v for k, v in (body.settings or {}).items() if v},
+        }
+        _check_fields(manifest, credentials, settings)
+        await _test_connection(
+            connector,
+            ConnectionContext(
+                external_hotel_id=conn.external_hotel_id,
+                credentials=credentials,
+                settings=settings,
+            ),
+        )
+        conn.credentials_encrypted = encrypt_json(credentials)
+        conn.settings = settings
+        conn.next_attempt_at = None
     resumed = changes.get("status") == "active" and conn.status != "active"
     rules_changed = "markup_pct" in changes or "availability_buffer" in changes
     for key, value in changes.items():
@@ -181,10 +218,47 @@ async def update_connection(
         prop.organization_id,
         auth.user.id,
         "connection.update",
-        {"connection_id": str(conn.id), **body.model_dump(mode="json", exclude_none=True)},
+        {
+            "connection_id": str(conn.id),
+            **body.model_dump(mode="json", exclude_none=True, exclude={"credentials"}),
+            **({"credentials": "changed"} if body.credentials else {}),
+        },
     )
     await db.commit()
     return await _connection_out(db, conn)
+
+
+@router.delete("/connections/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_connection(connection_id: uuid.UUID, auth: Auth, db: DB) -> Response:
+    conn = await load_connection(db, connection_id, auth.user.id, write=True)
+    upcoming = (
+        await db.execute(
+            select(func.count())
+            .select_from(Reservation)
+            .where(
+                Reservation.connection_id == conn.id,
+                Reservation.status != "cancelled",
+                Reservation.check_out > today(),
+            )
+        )
+    ).scalar_one()
+    if upcoming:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{upcoming} upcoming booking(s) came from {conn.display_name}. Pause the channel "
+            "instead, and disconnect it once those guests have checked out.",
+        )
+    prop = await load_property(db, conn.property_id, auth.user.id)
+    audit(
+        db,
+        prop.organization_id,
+        auth.user.id,
+        "connection.delete",
+        {"connector_id": conn.connector_id, "external_hotel_id": conn.external_hotel_id},
+    )
+    await db.execute(delete(ChannelConnection).where(ChannelConnection.id == conn.id))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/connections/{connection_id}/resync", response_model=schemas.ConnectionOut)
@@ -241,14 +315,32 @@ async def replace_mappings(
         ).scalars()
     }
     seen: set[uuid.UUID] = set()
+    targets: set[tuple[str, str]] = set()
+    room_owner: dict[str, uuid.UUID] = {}
     for m in body.mappings:
         if m.rate_plan_id not in plans:
-            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unknown rate plan.")
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Unknown rate plan.")
         if m.rate_plan_id in seen:
             raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, "Each rate plan can be mapped only once."
+                status.HTTP_422_UNPROCESSABLE_CONTENT, "Each rate plan can be mapped only once."
             )
         seen.add(m.rate_plan_id)
+        target = (m.ext_room_code, m.ext_rate_code)
+        if target in targets:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"Two rate plans point at {m.ext_room_code} / {m.ext_rate_code}. "
+                "Each OTA room and rate can receive prices from only one plan.",
+            )
+        targets.add(target)
+        # The OTA room's availability comes from one room type; two would overwrite each other.
+        owner = room_owner.setdefault(m.ext_room_code, plans[m.rate_plan_id].room_type_id)
+        if owner != plans[m.rate_plan_id].room_type_id:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                f"OTA room {m.ext_room_code} is mapped from two different room types. "
+                "Map each OTA room from a single room type.",
+            )
 
     await db.execute(delete(ChannelMapping).where(ChannelMapping.connection_id == conn.id))
     for m in body.mappings:

@@ -42,6 +42,42 @@ If `.env` is missing, copy `.env.example` to `.env` and replace each `replace-me
 
 Card numbers sent by OTAs are stripped before anything is stored.
 
+## Adding a hotel
+
+Press **+ Add hotel** at the top (owners and managers only). The wizard has three steps:
+
+1. **Hotel details:** name, timezone and currency. The currency can't be changed later.
+2. **Rooms and rates:** add each room type with its number of rooms and a first rate plan and price,
+   then any extra rate plans (non-refundable, breakfast included...). Every room type needs at least
+   one rate plan. Every night gets that price and all rooms for sale; fine-tune days in the Calendar.
+3. **Channels:** connect each OTA the hotel is listed on, then map your rate plans to the OTA's rooms
+   and rates (closest matches are pre-filled). Saving the mapping sends all dates to that OTA.
+
+The hotel is saved after step 1, so you can leave and finish later. Everything can be changed
+afterwards under **Hotel setup** (rooms, rate plans, room counts, hotel details) and **Channels**
+(mapping, credentials, disconnect).
+
+To try it locally, connect "Mock OTA" with:
+
+| Field | Value |
+|---|---|
+| Hotel ID on the OTA | any new ID, e.g. `FS-2002` (the fake OTA creates it on first sync) |
+| API key / webhook secret | `MOCK_FASTSTAY_API_KEY` / `MOCK_FASTSTAY_WEBHOOK_SECRET` from `.env` (or the `TRIPNEST` pair) |
+| API base URL | `http://mock-ota-faststay:8000` (or `http://mock-ota-tripnest:8000`) |
+
+Then pick the hotel in the selector at the top of the fake OTA's page to see its data and book.
+
+Some deletes are blocked so nothing is lost or left selling by mistake:
+
+- A **room type** with reservations, or that is mapped on a channel, can't be deleted. Remove the
+  mapping first, or set its rooms to sell to 0 in the Calendar.
+- A **rate plan** that is mapped on a channel can't be deleted.
+- A **channel** with upcoming bookings can't be disconnected (pause it instead).
+- A **hotel** with connected channels can't be deleted.
+
+Lowering a room type's number of rooms lowers "Rooms to sell" on future days; days you set by hand
+are kept unless they exceed the new number.
+
 ## Day-to-day commands
 
 ```powershell

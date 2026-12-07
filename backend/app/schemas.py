@@ -1,9 +1,10 @@
 import uuid
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
+from zoneinfo import available_timezones
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 MAX_RANGE_DAYS = 500
 
@@ -41,11 +42,27 @@ class MeOut(BaseModel):
 # --- Properties ---------------------------------------------------------------------
 
 
+def _check_timezone(value: str) -> str:
+    if value not in available_timezones():
+        raise ValueError(f"Unknown timezone {value!r}. Use a name like Asia/Kolkata.")
+    return value
+
+
+Timezone = Annotated[str, Field(max_length=64), AfterValidator(_check_timezone)]
+
+
 class PropertyIn(BaseModel):
     organization_id: uuid.UUID
     name: str = Field(min_length=1, max_length=200)
-    timezone: str = Field(default="UTC", max_length=64)
+    timezone: Timezone = "UTC"
     currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+class PropertyPatch(BaseModel):
+    """Currency is fixed after creation: changing it would silently re-denominate every price."""
+
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    timezone: Timezone | None = None
 
 
 class PropertyOut(ORMModel):
@@ -62,6 +79,11 @@ class RoomTypeIn(BaseModel):
     total_units: int = Field(ge=1, le=2000)
 
 
+class RoomTypePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=200)
+    total_units: int | None = Field(default=None, ge=1, le=2000)
+
+
 class RoomTypeOut(ORMModel):
     id: uuid.UUID
     code: str
@@ -74,6 +96,10 @@ class RatePlanIn(BaseModel):
     code: str = Field(pattern=r"^[A-Z0-9_-]{1,32}$")
     name: str = Field(min_length=1, max_length=200)
     base_price: Decimal = Field(gt=0, max_digits=12, decimal_places=2)
+
+
+class RatePlanPatch(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
 
 
 class RatePlanOut(ORMModel):
@@ -224,6 +250,9 @@ class ConnectionPatch(BaseModel):
     status: Literal["active", "paused"] | None = None
     markup_pct: Decimal | None = Field(default=None, ge=-50, le=200)
     availability_buffer: int | None = Field(default=None, ge=0, le=100)
+    # Blank values keep the stored value, so secrets never have to be sent back to the browser.
+    credentials: dict[str, str] | None = None
+    settings: dict[str, str] | None = None
 
 
 class MappingIn(BaseModel):
@@ -259,6 +288,7 @@ class ConnectionOut(BaseModel):
     pending_changes: int
     markup_pct: float
     availability_buffer: int
+    settings: dict[str, str]
     mappings: list[MappingOut]
 
 

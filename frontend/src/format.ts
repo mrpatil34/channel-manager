@@ -39,6 +39,16 @@ export function timeAgo(iso: string | null): string {
   return new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })
 }
 
+/** "Deluxe King" -> "DELUXE-KING": the short codes the API requires (A-Z, 0-9, - and _). */
+export function toCode(name: string, maxLength = 32): string {
+  return name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, maxLength)
+    .replace(/-+$/, '')
+}
+
 export function clock(iso: string): string {
   return new Date(iso).toLocaleTimeString('en-GB', { hour12: false })
 }

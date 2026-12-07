@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import random
+import re
 from collections import deque
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -48,7 +49,10 @@ ROOM_RATES = {room["code"]: [r["code"] for r in room["rates"]] for room in CATAL
 
 class State:
     down = False
-    ari: dict[tuple[str, str, str], dict] = {}
+    # HOTEL_ID is shown by default; any other hotel ID is accepted and remembered once the
+    # channel manager connects to it, so several test hotels can share one fake OTA.
+    hotels: list[str] = [HOTEL_ID]
+    ari: dict[tuple[str, str, str, str], dict] = {}
     bookings: dict[str, dict] = {}
     outbox: list[dict] = []
     log: deque = deque(maxlen=60)
@@ -76,7 +80,7 @@ async def deliver_webhooks() -> None:
                         content=body,
                         headers={
                             "Content-Type": "application/json",
-                            "X-Hotel-Id": HOTEL_ID,
+                            "X-Hotel-Id": item["reservation"]["hotel_id"],
                             "X-Signature": signature,
                         },
                     )
@@ -105,13 +109,25 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title=f"{OTA_NAME} (mock OTA)", lifespan=lifespan)
 
 
+HOTEL_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
 def check_request(hotel_id: str, authorization: str | None) -> None:
-    if hotel_id != HOTEL_ID:
+    if not HOTEL_ID_PATTERN.match(hotel_id):
         raise HTTPException(404, "Unknown hotel")
     if authorization != f"Bearer {API_KEY}":
         raise HTTPException(401, "Invalid API key")
     if state.down:
         raise HTTPException(503, "Service unavailable (simulated outage)")
+    if hotel_id not in state.hotels:
+        state.hotels.append(hotel_id)
+        log_event(f"Channel manager connected hotel {hotel_id}")
+
+
+def known_hotel(hotel_id: str) -> str:
+    if hotel_id not in state.hotels:
+        raise HTTPException(404, f"Hotel {hotel_id} hasn't been connected by the channel manager")
+    return hotel_id
 
 
 @app.get("/api/hotels/{hotel_id}/catalog")
@@ -143,7 +159,7 @@ async def receive_ari(hotel_id: str, body: AriIn, authorization: str | None = He
         if item.rate_code not in ROOM_RATES.get(item.room_code, []):
             raise HTTPException(400, f"Unknown room/rate {item.room_code}/{item.rate_code}")
     for item in body.items:
-        state.ari[(item.room_code, item.rate_code, item.stay_date.isoformat())] = {
+        state.ari[(hotel_id, item.room_code, item.rate_code, item.stay_date.isoformat())] = {
             "available": item.available,
             "closed": item.closed,
             "price": None if item.price is None else str(item.price),
@@ -151,7 +167,11 @@ async def receive_ari(hotel_id: str, body: AriIn, authorization: str | None = He
         }
     if body.items:
         dates = sorted(i.stay_date for i in body.items)
-        log_event(f"Received {len(body.items)} updates for {dates[0]:%d %b} to {dates[-1]:%d %b}")
+        fmt = "%d %b %Y" if dates[0].year != dates[-1].year else "%d %b"
+        log_event(
+            f"Hotel {hotel_id}: received {len(body.items)} updates "
+            f"for {dates[0]:{fmt}} to {dates[-1]:{fmt}}"
+        )
     return {"accepted": len(body.items)}
 
 
@@ -167,6 +187,7 @@ def set_outage(body: OutageIn):
 
 
 class BookingIn(BaseModel):
+    hotel_id: str = HOTEL_ID
     room_code: str
     rate_code: str
     check_in: date
@@ -182,22 +203,23 @@ def _queue(event: str, booking: dict) -> None:
     )
 
 
-def _shift_availability(room_code: str, nights: list[date], delta: int) -> None:
+def _shift_availability(hotel_id: str, room_code: str, nights: list[date], delta: int) -> None:
     for d in nights:
         for rate_code in ROOM_RATES[room_code]:
-            item = state.ari.get((room_code, rate_code, d.isoformat()))
+            item = state.ari.get((hotel_id, room_code, rate_code, d.isoformat()))
             if item is not None:
                 item["available"] = max(0, item["available"] + delta)
 
 
 @app.post("/admin/bookings")
 def create_booking(body: BookingIn):
+    hotel_id = known_hotel(body.hotel_id)
     if body.rate_code not in ROOM_RATES.get(body.room_code, []):
         raise HTTPException(400, "Unknown room or rate")
     nights = [body.check_in + timedelta(days=i) for i in range(body.nights)]
     total = Decimal(0)
     for d in nights:
-        item = state.ari.get((body.room_code, body.rate_code, d.isoformat()))
+        item = state.ari.get((hotel_id, body.room_code, body.rate_code, d.isoformat()))
         if not body.force:
             if item is None:
                 raise HTTPException(409, f"No rates loaded for {d:%d %b} yet. Wait for a sync.")
@@ -208,11 +230,12 @@ def create_booking(body: BookingIn):
         if item is not None and item["price"] is not None:
             total += Decimal(item["price"]) * body.rooms
 
-    _shift_availability(body.room_code, nights, -body.rooms)
+    _shift_availability(hotel_id, body.room_code, nights, -body.rooms)
     booking_id = f"{BOOKING_PREFIX}-{random.randint(100000, 999999)}"
     slug = body.guest_name.lower().replace(" ", ".")
     booking = {
         "id": booking_id,
+        "hotel_id": hotel_id,
         "revision": 1,
         "status": "confirmed",
         "room_code": body.room_code,
@@ -248,28 +271,32 @@ def cancel_booking(booking_id: str):
     check_in = date.fromisoformat(booking["check_in"])
     check_out = date.fromisoformat(booking["check_out"])
     nights = [check_in + timedelta(days=i) for i in range((check_out - check_in).days)]
-    _shift_availability(booking["room_code"], nights, booking["rooms"])
+    _shift_availability(booking["hotel_id"], booking["room_code"], nights, booking["rooms"])
     _queue("reservation.cancelled", booking)
     log_event(f"Guest cancelled {booking_id}")
     return booking
 
 
 @app.get("/admin/state")
-def admin_state():
+def admin_state(hotel: str = HOTEL_ID):
+    hotel_id = known_hotel(hotel)
     days = [date.today() + timedelta(days=i) for i in range(14)]
     rows = [
         {
             "room_code": room["code"],
             "rate_code": rate["code"],
             "label": f"{room['name']} · {rate['name']}",
-            "cells": [state.ari.get((room["code"], rate["code"], d.isoformat())) for d in days],
+            "cells": [
+                state.ari.get((hotel_id, room["code"], rate["code"], d.isoformat())) for d in days
+            ],
         }
         for room in CATALOG
         for rate in room["rates"]
     ]
     return {
         "name": OTA_NAME,
-        "hotel_id": HOTEL_ID,
+        "hotel_id": hotel_id,
+        "hotels": state.hotels,
         "currency": CURRENCY,
         "down": state.down,
         "dates": [d.isoformat() for d in days],
@@ -277,6 +304,7 @@ def admin_state():
         "bookings": [
             {k: v for k, v in b.items() if k != "payment_card"}
             for b in reversed(state.bookings.values())
+            if b["hotel_id"] == hotel_id
         ],
         "webhooks_waiting": len(state.outbox),
         "log": list(state.log),

@@ -5,6 +5,7 @@ os.environ.setdefault("ENVIRONMENT", "test")
 os.environ.setdefault("ENCRYPTION_KEY", "q2Z0pYzS1m8kq4dVb3xJcQ4e2Gx1y6Wm9T8u7R5s3Lk=")
 os.environ.setdefault("ALLOWED_OTA_HOSTS", '["fake-ota.test"]')
 
+import httpx  # noqa: E402
 import pytest  # noqa: E402
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
@@ -13,6 +14,7 @@ from sqlalchemy import create_engine, text  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.connectors import registry  # noqa: E402
 from app.db import SessionLocal  # noqa: E402
+from app.main import app  # noqa: E402
 from app.models import Base  # noqa: E402
 from tests.fakes import FakeConnector  # noqa: E402
 
@@ -54,3 +56,10 @@ def fake_connector():
 async def db():
     async with SessionLocal() as session:
         yield session
+
+
+@pytest.fixture
+async def client():
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
