@@ -6,9 +6,10 @@ from sqlalchemy import select
 
 from app import schemas
 from app.deps import DB, Auth, load_property
-from app.models import InventoryDay, RateDay, RatePlan, RoomType
+from app.models import InventoryDay, RateDay, RatePlan, RateRule, RoomType
 from app.services import ari
 from app.services.audit import audit
+from app.services.rules import Rule, apply_rules, occupancy_pct
 from app.timeutil import today
 
 router = APIRouter(prefix="/api/properties/{property_id}/ari", tags=["ari"])
@@ -63,6 +64,14 @@ async def get_grid(
             )
         ).scalars()
     }
+    rules = [
+        Rule.from_row(row)
+        for row in (
+            await db.execute(
+                select(RateRule).where(RateRule.property_id == prop.id, RateRule.active.is_(True))
+            )
+        ).scalars()
+    ]
 
     def inventory_cell(rt: RoomType, d: date) -> schemas.InventoryCell:
         row = inventory.get((rt.id, d))
@@ -72,12 +81,29 @@ async def get_grid(
             stay_date=d, allotment=row.allotment, sold=row.sold, available=row.allotment - row.sold
         )
 
-    def rate_cell(rp: RatePlan, d: date) -> schemas.RateCell:
+    def rate_cell(rp: RatePlan, rt: RoomType, d: date) -> schemas.RateCell:
         row = rates.get((rp.id, d))
         if row is None:
-            return schemas.RateCell(stay_date=d, price=None, min_stay=None, closed=True)
+            return schemas.RateCell(
+                stay_date=d, price=None, final_price=None, min_stay=None, closed=True
+            )
+        inv = inventory.get((rt.id, d))
+        sold = 0 if inv is None else inv.sold
+        final = apply_rules(
+            row.price,
+            rules,
+            stay_date=d,
+            room_type_id=rt.id,
+            occupancy=occupancy_pct(sold, rt.total_units),
+            min_price=rp.min_price,
+            max_price=rp.max_price,
+        )
         return schemas.RateCell(
-            stay_date=d, price=float(row.price), min_stay=row.min_stay, closed=row.closed
+            stay_date=d,
+            price=float(row.price),
+            final_price=float(final),
+            min_stay=row.min_stay,
+            closed=row.closed,
         )
 
     return schemas.ARIGrid(
@@ -104,7 +130,9 @@ async def get_grid(
                         single_discount=float(rp.single_discount),
                         extra_adult=float(rp.extra_adult),
                         extra_child=float(rp.extra_child),
-                        cells=[rate_cell(rp, d) for d in dates],
+                        min_price=None if rp.min_price is None else float(rp.min_price),
+                        max_price=None if rp.max_price is None else float(rp.max_price),
+                        cells=[rate_cell(rp, rt, d) for d in dates],
                     )
                     for rp in rate_plans
                     if rp.room_type_id == rt.id

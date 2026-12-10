@@ -5,7 +5,7 @@ the same transaction. The dispatcher turns those rows into push jobs.
 """
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select, text
@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Property, RatePlan, RoomType
 from app.schemas import ARIUpdate
+from app.timeutil import today
 
 
 class ARIValidationError(ValueError):
@@ -115,6 +116,18 @@ async def mark_dirty(
 
 async def mark_connection_full(db: AsyncSession, connection_id: uuid.UUID, days: int) -> None:
     await db.execute(_MARK_CONNECTION_FULL, {"cid": connection_id, "days": days})
+
+
+async def mark_property_dirty(db: AsyncSession, property_id: uuid.UUID, days: int) -> None:
+    """Mark every room type for every night in the horizon dirty on every active connection."""
+    ids = (
+        (await db.execute(select(RoomType.id).where(RoomType.property_id == property_id)))
+        .scalars()
+        .all()
+    )
+    start, end = today(), today() + timedelta(days=days - 1)
+    for room_type_id in ids:
+        await mark_dirty(db, property_id, room_type_id, start, end)
 
 
 async def seed_inventory(

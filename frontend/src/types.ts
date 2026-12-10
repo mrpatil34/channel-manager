@@ -28,6 +28,7 @@ export interface InventoryCell {
 export interface RateCell {
   stay_date: string
   price: number | null
+  final_price: number | null
   min_stay: number | null
   closed: boolean
 }
@@ -123,6 +124,7 @@ export interface Connection {
   next_attempt_at: string | null
   pending_changes: number
   markup_pct: number
+  discount_pct: number
   availability_buffer: number
   settings: Record<string, string>
   mappings: Mapping[]
@@ -157,6 +159,26 @@ export interface RatePlan extends GuestCharges {
   room_type_id: string
   code: string
   name: string
+  min_price: number | null
+  max_price: number | null
+}
+
+export type RuleKind = 'occupancy' | 'season' | 'weekend'
+
+export interface RateRule {
+  id: string
+  property_id: string
+  room_type_id: string | null
+  name: string
+  kind: RuleKind
+  adjustment_pct: number
+  active: boolean
+  occupancy_threshold: number | null
+  occupancy_direction: 'at_or_above' | 'at_or_below' | null
+  start_date: string | null
+  end_date: string | null
+  weekdays: number[] | null
+  created_at: string
 }
 
 export interface PropertyDetail extends Property {

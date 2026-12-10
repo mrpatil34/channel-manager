@@ -17,6 +17,7 @@ from app.models import (
     Organization,
     Property,
     RatePlan,
+    RateRule,
     RoomType,
     User,
 )
@@ -131,6 +132,7 @@ async def seed() -> None:
                 }
             ),
             settings={"base_url": "http://mock-ota-faststay:8000"},
+            discount_pct=Decimal(20),
         )
         tripnest = ChannelConnection(
             property_id=prop.id,
@@ -149,6 +151,34 @@ async def seed() -> None:
         )
         db.add_all([faststay, tripnest])
         await db.flush()
+
+        db.add_all(
+            [
+                RateRule(
+                    property_id=prop.id,
+                    name="Weekend",
+                    kind="weekend",
+                    adjustment_pct=Decimal(15),
+                    weekdays=[5, 6],
+                ),
+                RateRule(
+                    property_id=prop.id,
+                    name="Busy (70%+ sold)",
+                    kind="occupancy",
+                    adjustment_pct=Decimal(10),
+                    occupancy_threshold=70,
+                    occupancy_direction="at_or_above",
+                ),
+                RateRule(
+                    property_id=prop.id,
+                    name="Quiet (under 30% sold)",
+                    kind="occupancy",
+                    adjustment_pct=Decimal(-10),
+                    occupancy_threshold=30,
+                    occupancy_direction="at_or_below",
+                ),
+            ]
+        )
 
         for conn in (faststay, tripnest):
             for plan_code, room_code, rate_code in (

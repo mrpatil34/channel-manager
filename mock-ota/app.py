@@ -158,6 +158,7 @@ class AriItemIn(BaseModel):
     occupancy_prices: dict[int, Decimal] = Field(default_factory=dict)
     max_children: int = Field(default=0, ge=0)
     child_price: Decimal | None = None
+    discount_pct: Decimal | None = None
 
 
 class AriIn(BaseModel):
@@ -180,6 +181,7 @@ async def receive_ari(hotel_id: str, body: AriIn, authorization: str | None = He
             "occupancy_prices": {str(k): str(v) for k, v in sorted(item.occupancy_prices.items())},
             "max_children": item.max_children,
             "child_price": None if item.child_price is None else str(item.child_price),
+            "discount_pct": None if item.discount_pct is None else str(item.discount_pct),
         }
     if body.items:
         dates = sorted(i.stay_date for i in body.items)
@@ -230,6 +232,9 @@ def _night_price(item: dict, adults: int, children: int) -> Decimal | None:
         if children > item["max_children"]:
             return None
         price += children * Decimal(item["child_price"] or 0)
+    discount = Decimal(item.get("discount_pct") or 0)
+    if discount > 0:
+        price = (price * (1 - discount / 100)).quantize(Decimal("0.01"))
     return price
 
 

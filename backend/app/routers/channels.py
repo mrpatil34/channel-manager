@@ -67,6 +67,7 @@ async def _connection_out(db: AsyncSession, conn: ChannelConnection) -> schemas.
         next_attempt_at=conn.next_attempt_at,
         pending_changes=pending,
         markup_pct=float(conn.markup_pct),
+        discount_pct=float(conn.discount_pct),
         availability_buffer=conn.availability_buffer,
         settings={k: str(v) for k, v in (conn.settings or {}).items()},
         mappings=[schemas.MappingOut.model_validate(m) for m in mappings],
@@ -204,7 +205,7 @@ async def update_connection(
         conn.settings = settings
         conn.next_attempt_at = None
     resumed = changes.get("status") == "active" and conn.status != "active"
-    rules_changed = "markup_pct" in changes or "availability_buffer" in changes
+    rules_changed = any(k in changes for k in ("markup_pct", "discount_pct", "availability_buffer"))
     for key, value in changes.items():
         setattr(conn, key, value)
     if resumed:

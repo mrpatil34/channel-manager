@@ -119,9 +119,11 @@ export function Calendar({ property }: { property: Property }) {
                       {(i) => {
                         const c = rp.cells[i]
                         if (c.closed) return 'Closed'
+                        const adjusted = c.final_price != null && c.price != null && c.final_price !== c.price
                         return (
                           <>
-                            {money(c.price, grid.currency)}
+                            {money(adjusted ? c.final_price : c.price, grid.currency)}
+                            {adjusted && <span className="was">{money(c.price, grid.currency)}</span>}
                             {c.min_stay && c.min_stay > 1 ? (
                               <span className="min-stay">min {c.min_stay}</span>
                             ) : null}
@@ -315,12 +317,16 @@ function Editor({
           />
         </label>
       </div>
+      <p className="muted small">
+        These are base prices. Occupancy, season and weekend rules on the Pricing tab change what
+        is sent to OTAs.
+      </p>
       <table className="plan-table">
         <thead>
           <tr>
             <th scope="col">Rate plan</th>
             <th scope="col">
-              Price for {plural(roomType.base_occupancy, 'guest')} ({grid.currency})
+              Base price for {plural(roomType.base_occupancy, 'guest')} ({grid.currency})
             </th>
             <th scope="col">Min stay</th>
             <th scope="col">Stop sell</th>

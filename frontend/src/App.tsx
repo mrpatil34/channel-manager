@@ -7,15 +7,17 @@ import { Channels } from './pages/Channels'
 import { AddHotel } from './pages/AddHotel'
 import { Login } from './pages/Login'
 import { Reservations } from './pages/Reservations'
+import { Pricing } from './pages/Pricing'
 import { Setup } from './pages/Setup'
 import type { Me, Property } from './types'
 
-type Tab = 'calendar' | 'reservations' | 'channels' | 'setup'
+type Tab = 'calendar' | 'reservations' | 'channels' | 'pricing' | 'setup'
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'calendar', label: 'Calendar' },
   { id: 'reservations', label: 'Reservations' },
   { id: 'channels', label: 'Channels' },
+  { id: 'pricing', label: 'Pricing' },
   { id: 'setup', label: 'Hotel setup' },
 ]
 
@@ -167,6 +169,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
                 {tab === 'calendar' && <Calendar property={property} />}
                 {tab === 'reservations' && <Reservations property={property} />}
                 {tab === 'channels' && <Channels property={property} />}
+                {tab === 'pricing' && <Pricing property={property} />}
                 {tab === 'setup' && (
                   <Setup
                     property={property}

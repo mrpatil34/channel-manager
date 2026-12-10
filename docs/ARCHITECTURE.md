@@ -385,21 +385,36 @@ connection (see below) reduces the risk by holding rooms back from that OTA.
 
 ## 7. Pricing: markup, buffer, meal plans and guests
 
-### 7.1 Per connection
+### 7.1 Dynamic rate rules
 
-- **Markup:** `markup_pct` raises every price sent to that OTA, e.g. +15% to cover its commission.
-  Calendar price ₹1,000 with +15% is sent as ₹1,150.
+The calendar stores a **base** price. Active `rate_rules` on the hotel stack on that price before
+anything is sent:
+
+- **occupancy:** % of that room type sold (`sold / total_units`), at or above / at or below a
+  threshold.
+- **season:** start and end dates, matched by month and day so they repeat every year.
+- **weekend:** ISO weekdays (Monday = 1).
+
+Matching percentages are multiplied, then the rate plan's `min_price` / `max_price` clamp the
+result. Occupancy changes from bookings already mark those nights dirty, so prices follow fill.
+
+### 7.2 Per connection
+
+- **Markup:** `markup_pct` raises the hotel price (after rules) for that OTA.
+- **Shown discount:** `discount_pct` inflates the listed rate so that after the discount the guest
+  still pays the hotel price plus markup. In-hand = listed × (1 − discount). Change either the
+  discount or the in-hand amount; the listed rate follows.
 - **Availability buffer:** that many rooms are held back from the OTA.
   Sent availability = max(0, rooms for sale − sold − buffer).
 
-### 7.2 Meal plans
+### 7.3 Meal plans
 
 Each rate plan has a `meal_plan`: `room_only`, `breakfast`, `half_board` (breakfast + lunch or
 dinner) or `full_board` (all meals). Each meal option is its own rate plan with its own nightly
 price, so guests choose when booking. The OTA's catalog can tell the channel manager which meals
 each OTA rate includes; mapping suggestions use that (section 9).
 
-### 7.3 Prices by number of guests
+### 7.4 Prices by number of guests
 
 The nightly price in the calendar is for the room type's **standard number of guests**
 (`base_occupancy`). Each rate plan has three hand-set charges:
