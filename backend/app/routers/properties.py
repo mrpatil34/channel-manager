@@ -39,7 +39,7 @@ _RESCALE_ALLOTMENT = text(
 
 
 _OCCUPANCY_FIELDS = ("base_occupancy", "max_adults", "max_children")
-_GUEST_CHARGES = ("single_discount", "extra_adult", "extra_child")
+_GUEST_CHARGES = ("single_discount", "extra_adult", "extra_child", "min_price", "max_price")
 
 
 def _check_single_discount(discount: Decimal, lowest_price: Decimal | None) -> None:
@@ -316,6 +316,13 @@ async def update_rate_plan(
             )
         ).scalar()
         _check_single_discount(changes["single_discount"], lowest)
+    min_price = changes.get("min_price", plan.min_price)
+    max_price = changes.get("max_price", plan.max_price)
+    if min_price and max_price and min_price > max_price:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "The floor price cannot be greater than the ceiling price.",
+        )
     charges_changed = any(
         key in changes and changes[key] != getattr(plan, key) for key in _GUEST_CHARGES
     )

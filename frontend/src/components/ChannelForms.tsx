@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { api } from '../api'
-import { MEAL_PLANS, mealNote } from '../format'
+import { MEAL_PLANS, mealNote, money } from '../format'
 import type { Catalog, Connection, Connector, FieldSpec, Property, PropertyDetail } from '../types'
 
 let connectorsCache: Promise<Connector[]> | null = null
@@ -55,15 +55,43 @@ function FieldInputs({
 
 function RulesInputs({
   markup,
+  discount,
   buffer,
+  sample,
+  currency,
   setMarkup,
+  setDiscount,
   setBuffer,
+  setSample,
 }: {
   markup: string
+  discount: string
   buffer: string
+  sample: string
+  currency: string
   setMarkup: (v: string) => void
+  setDiscount: (v: string) => void
   setBuffer: (v: string) => void
+  setSample: (v: string) => void
 }) {
+  const hotel = Number(sample)
+  const extra = Number(markup) / 100
+  const off = Number(discount) / 100
+  const inHand = Number.isFinite(hotel) && Number.isFinite(extra) ? hotel * (1 + extra) : NaN
+  const advertised = Number.isFinite(inHand) && off < 1 ? inHand / (1 - off) : NaN
+
+  const setInHand = (raw: string) => {
+    if (!Number.isFinite(hotel) || hotel <= 0) return
+    const value = Number(raw)
+    if (!Number.isFinite(value)) return
+    setMarkup(String(Math.round((value / hotel - 1) * 10000) / 100))
+  }
+  const setAdvertised = (raw: string) => {
+    const value = Number(raw)
+    if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(inHand) || inHand <= 0) return
+    setDiscount(String(Math.round((1 - inHand / value) * 10000) / 100))
+  }
+
   return (
     <>
       <label>
@@ -71,17 +99,67 @@ function RulesInputs({
         <input type="number" min={-50} max={200} step="any" value={markup} onChange={(e) => setMarkup(e.target.value)} />
       </label>
       <label>
+        Shown discount (%)
+        <input
+          type="number"
+          min={0}
+          max={99}
+          step="any"
+          value={discount}
+          onChange={(e) => setDiscount(e.target.value)}
+        />
+      </label>
+      <label>
         Rooms to hold back
         <input type="number" min={0} max={100} value={buffer} onChange={(e) => setBuffer(e.target.value)} />
       </label>
+      <div className="full stack">
+        <p className="muted small">
+          Change the discount or the in-hand amount; the listed OTA rate is calculated so guests
+          still pay what you keep after the discount. Markup is extra on top of the hotel price
+          (after dynamic rules).
+        </p>
+        <div className="fields">
+          <label>
+            Example hotel price ({currency})
+            <input type="number" min={1} value={sample} onChange={(e) => setSample(e.target.value)} />
+          </label>
+          <label>
+            In hand ({currency})
+            <input
+              type="number"
+              min={1}
+              value={Number.isFinite(inHand) ? String(Math.round(inHand * 100) / 100) : ''}
+              onChange={(e) => setInHand(e.target.value)}
+            />
+          </label>
+          <label>
+            Listed on the OTA ({currency})
+            <input
+              type="number"
+              min={1}
+              value={Number.isFinite(advertised) ? String(Math.round(advertised * 100) / 100) : ''}
+              onChange={(e) => setAdvertised(e.target.value)}
+            />
+          </label>
+        </div>
+        {Number.isFinite(advertised) && Number.isFinite(inHand) && off > 0 && (
+          <p className="muted small">
+            Guests see {money(advertised, currency)} with {Number(discount)}% off, pay{' '}
+            {money(inHand, currency)}. You keep {money(inHand, currency)}.
+          </p>
+        )}
+      </div>
     </>
   )
 }
 
-function rulesError(markup: string, buffer: string): string | null {
+function rulesError(markup: string, discount: string, buffer: string): string | null {
   const m = Number(markup)
+  const d = Number(discount)
   const b = Number(buffer)
   if (!Number.isFinite(m) || m < -50 || m > 200) return 'Markup must be between -50% and 200%.'
+  if (!Number.isFinite(d) || d < 0 || d >= 100) return 'Discount must be from 0% up to (not including) 100%.'
   if (!Number.isInteger(b) || b < 0 || b > 100) return 'Rooms to hold back must be a whole number from 0 to 100.'
   return null
 }
@@ -102,7 +180,9 @@ export function ConnectChannelForm({
   const [credentials, setCredentials] = useState<Record<string, string>>({})
   const [settings, setSettings] = useState<Record<string, string>>({})
   const [markup, setMarkup] = useState('0')
+  const [discount, setDiscount] = useState('0')
   const [buffer, setBuffer] = useState('0')
+  const [sample, setSample] = useState('5000')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -122,7 +202,7 @@ export function ConnectChannelForm({
     if (!hotelId.trim()) return setError(`Enter the hotel ID ${connector.name} gave you.`)
     const missing = [...connector.auth_fields.filter((f) => !credentials[f.key]), ...connector.settings_fields.filter((f) => !settings[f.key])]
     if (missing.length) return setError(`Fill in: ${missing.map((f) => f.label).join(', ')}.`)
-    const rules = rulesError(markup, buffer)
+    const rules = rulesError(markup, discount, buffer)
     if (rules) return setError(rules)
 
     setBusy(true)
@@ -138,6 +218,7 @@ export function ConnectChannelForm({
             credentials,
             settings,
             markup_pct: Number(markup),
+            discount_pct: Number(discount),
             availability_buffer: Number(buffer),
           },
         }),
@@ -200,11 +281,21 @@ export function ConnectChannelForm({
             />
           </div>
           <div className="fields">
-            <RulesInputs markup={markup} buffer={buffer} setMarkup={setMarkup} setBuffer={setBuffer} />
+            <RulesInputs
+              markup={markup}
+              discount={discount}
+              buffer={buffer}
+              sample={sample}
+              currency={property.currency}
+              setMarkup={setMarkup}
+              setDiscount={setDiscount}
+              setBuffer={setBuffer}
+              setSample={setSample}
+            />
           </div>
           <p className="muted small">
-            The credentials are checked with the OTA before saving and stored encrypted. Markup
-            raises every price sent to this OTA; held-back rooms are never offered on it.
+            The credentials are checked with the OTA before saving and stored encrypted. Held-back
+            rooms are never offered on this OTA.
           </p>
         </>
       )}
@@ -223,10 +314,12 @@ export function ConnectChannelForm({
 
 export function ConnectionSettingsForm({
   connection,
+  currency,
   onSaved,
   onCancel,
 }: {
   connection: Connection
+  currency: string
   onSaved: () => void
   onCancel: () => void
 }) {
@@ -234,7 +327,9 @@ export function ConnectionSettingsForm({
   const connector = connectors?.find((c) => c.id === connection.connector_id) ?? null
   const [displayName, setDisplayName] = useState(connection.display_name)
   const [markup, setMarkup] = useState(String(connection.markup_pct))
+  const [discount, setDiscount] = useState(String(connection.discount_pct))
   const [buffer, setBuffer] = useState(String(connection.availability_buffer))
+  const [sample, setSample] = useState('5000')
   const [credentials, setCredentials] = useState<Record<string, string>>({})
   const [settings, setSettings] = useState<Record<string, string>>(connection.settings)
   const [error, setError] = useState<string | null>(null)
@@ -243,7 +338,7 @@ export function ConnectionSettingsForm({
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     if (!displayName.trim()) return setError('Enter a name for this channel.')
-    const rules = rulesError(markup, buffer)
+    const rules = rulesError(markup, discount, buffer)
     if (rules) return setError(rules)
     const changedCredentials = Object.fromEntries(Object.entries(credentials).filter(([, v]) => v))
     const settingsChanged = Object.entries(settings).some(([k, v]) => connection.settings[k] !== v)
@@ -256,6 +351,7 @@ export function ConnectionSettingsForm({
         body: {
           display_name: displayName.trim(),
           markup_pct: Number(markup),
+          discount_pct: Number(discount),
           availability_buffer: Number(buffer),
           ...(Object.keys(changedCredentials).length ? { credentials: changedCredentials } : {}),
           ...(settingsChanged ? { settings } : {}),
@@ -278,7 +374,17 @@ export function ConnectionSettingsForm({
           Name shown in this app
           <input type="text" value={displayName} maxLength={200} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
-        <RulesInputs markup={markup} buffer={buffer} setMarkup={setMarkup} setBuffer={setBuffer} />
+        <RulesInputs
+          markup={markup}
+          discount={discount}
+          buffer={buffer}
+          sample={sample}
+          currency={currency}
+          setMarkup={setMarkup}
+          setDiscount={setDiscount}
+          setBuffer={setBuffer}
+          setSample={setSample}
+        />
       </div>
       {connector && (
         <div className="fields">

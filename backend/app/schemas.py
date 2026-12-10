@@ -128,6 +128,14 @@ class RatePlanIn(BaseModel):
     single_discount: Charge = Decimal(0)
     extra_adult: Charge = Decimal(0)
     extra_child: Charge = Decimal(0)
+    min_price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    max_price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+
+    @model_validator(mode="after")
+    def _limits(self) -> "RatePlanIn":
+        if self.min_price and self.max_price and self.min_price > self.max_price:
+            raise ValueError("min_price cannot be greater than max_price.")
+        return self
 
 
 class RatePlanPatch(BaseModel):
@@ -136,6 +144,8 @@ class RatePlanPatch(BaseModel):
     single_discount: Charge | None = None
     extra_adult: Charge | None = None
     extra_child: Charge | None = None
+    min_price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
+    max_price: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=2)
 
 
 class RatePlanOut(ORMModel):
@@ -147,6 +157,8 @@ class RatePlanOut(ORMModel):
     single_discount: float
     extra_adult: float
     extra_child: float
+    min_price: float | None
+    max_price: float | None
 
 
 class PropertyDetail(PropertyOut):
@@ -199,6 +211,7 @@ class InventoryCell(BaseModel):
 class RateCell(BaseModel):
     stay_date: date
     price: float | None
+    final_price: float | None = None
     min_stay: int | None
     closed: bool
 
@@ -211,6 +224,8 @@ class RatePlanRow(BaseModel):
     single_discount: float
     extra_adult: float
     extra_child: float
+    min_price: float | None = None
+    max_price: float | None = None
     cells: list[RateCell]
 
 
@@ -292,6 +307,7 @@ class ConnectionIn(BaseModel):
     credentials: dict[str, str]
     settings: dict[str, str] = Field(default_factory=dict)
     markup_pct: Decimal = Field(default=Decimal(0), ge=-50, le=200)
+    discount_pct: Decimal = Field(default=Decimal(0), ge=0, lt=100)
     availability_buffer: int = Field(default=0, ge=0, le=100)
 
 
@@ -299,6 +315,7 @@ class ConnectionPatch(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=200)
     status: Literal["active", "paused"] | None = None
     markup_pct: Decimal | None = Field(default=None, ge=-50, le=200)
+    discount_pct: Decimal | None = Field(default=None, ge=0, lt=100)
     availability_buffer: int | None = Field(default=None, ge=0, le=100)
     # Blank values keep the stored value, so secrets never have to be sent back to the browser.
     credentials: dict[str, str] | None = None
@@ -337,6 +354,7 @@ class ConnectionOut(BaseModel):
     next_attempt_at: datetime | None
     pending_changes: int
     markup_pct: float
+    discount_pct: float
     availability_buffer: int
     settings: dict[str, str]
     mappings: list[MappingOut]
@@ -376,4 +394,70 @@ class SyncEventOut(BaseModel):
     item_count: int
     duration_ms: int | None
     message: str
+    created_at: datetime
+
+
+# --- Dynamic pricing ------------------------------------------------------------------
+
+RuleKind = Literal["occupancy", "season", "weekend"]
+OccupancyDirection = Literal["at_or_above", "at_or_below"]
+
+
+class RateRuleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    kind: RuleKind
+    adjustment_pct: Decimal = Field(ge=-90, le=200, max_digits=6, decimal_places=2)
+    active: bool = True
+    room_type_id: uuid.UUID | None = None
+    occupancy_threshold: int | None = Field(default=None, ge=0, le=100)
+    occupancy_direction: OccupancyDirection | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    weekdays: list[int] | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "RateRuleIn":
+        if self.kind == "occupancy":
+            if self.occupancy_threshold is None or self.occupancy_direction is None:
+                raise ValueError(
+                    "Occupancy rules need a threshold (0–100) and at_or_above or at_or_below."
+                )
+        elif self.kind == "season":
+            if self.start_date is None or self.end_date is None:
+                raise ValueError("Season rules need a start date and an end date.")
+        elif self.kind == "weekend":
+            days = self.weekdays or []
+            if not days or any(d < 1 or d > 7 for d in days):
+                raise ValueError("Weekend rules need weekdays from 1 (Monday) to 7 (Sunday).")
+            self.weekdays = sorted(set(days))
+        return self
+
+
+class RateRulePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    adjustment_pct: Decimal | None = Field(
+        default=None, ge=-90, le=200, max_digits=6, decimal_places=2
+    )
+    active: bool | None = None
+    room_type_id: uuid.UUID | None = None
+    occupancy_threshold: int | None = Field(default=None, ge=0, le=100)
+    occupancy_direction: OccupancyDirection | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    weekdays: list[int] | None = None
+
+
+class RateRuleOut(ORMModel):
+    id: uuid.UUID
+    property_id: uuid.UUID
+    room_type_id: uuid.UUID | None
+    name: str
+    kind: RuleKind
+    adjustment_pct: float
+    active: bool
+    occupancy_threshold: int | None
+    occupancy_direction: OccupancyDirection | None
+    start_date: date | None
+    end_date: date | None
+    weekdays: list[int] | None
     created_at: datetime

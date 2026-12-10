@@ -2,7 +2,7 @@ import logging
 
 from fastapi import FastAPI
 
-from app.routers import ari, auth, channels, properties, reservations, webhooks
+from app.routers import ari, auth, channels, pricing, properties, reservations, webhooks
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -13,6 +13,7 @@ app.include_router(properties.router)
 app.include_router(ari.router)
 app.include_router(reservations.router)
 app.include_router(channels.router)
+app.include_router(pricing.router)
 app.include_router(webhooks.router)
 
 

@@ -101,6 +101,8 @@ class ARIItem:
     occupancy_prices: Mapping[int, Decimal] | None = None
     max_children: int = 0
     child_price: Decimal | None = None
+    # Promotion shown on the OTA. price is already inflated so the guest still pays the hotel rate.
+    discount_pct: Decimal | None = None
 
 
 @dataclass(frozen=True)

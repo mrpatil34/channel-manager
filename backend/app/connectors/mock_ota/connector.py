@@ -97,6 +97,7 @@ class MockOTAConnector(Connector):
                         },
                         "max_children": i.max_children,
                         "child_price": None if i.child_price is None else str(i.child_price),
+                        "discount_pct": None if i.discount_pct is None else str(i.discount_pct),
                     }
                     for i in items
                 ]

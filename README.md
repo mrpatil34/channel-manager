@@ -79,6 +79,23 @@ Some deletes are blocked so nothing is lost or left selling by mistake:
 Lowering a room type's number of rooms lowers "Rooms to sell" on future days; days you set by hand
 are kept unless they exceed the new number.
 
+## Dynamic rates, discounts and in-hand amounts
+
+The Calendar price is the **base**. On the **Pricing** tab:
+
+- **Occupancy rules** raise or lower the price when that room type is at or above (or at or below)
+  a % sold.
+- **Season rules** apply between two dates and repeat every year (including ranges that wrap
+  New Year).
+- **Weekend / weekday rules** apply on chosen days of the week.
+- Matching rules **stack** (they multiply), then the plan's **floor and ceiling** keep the result
+  in range.
+
+On each **channel**, set a **shown discount** and, if you want, a markup. The listed OTA rate is
+raised so that after the discount the guest still pays the hotel price (plus markup). Changing the
+discount or the in-hand amount in the channel calculator updates the listed rate. The mock OTAs
+show the struck-through listed price.
+
 ## Meal plans and guest pricing
 
 Each meal option is its own rate plan with its own price, so guests choose when they book:

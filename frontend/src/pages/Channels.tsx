@@ -112,6 +112,7 @@ export function Channels({ property }: { property: Property }) {
                 </div>
                 <div className="channel-rules small">
                   <div>{c.markup_pct ? `Price markup +${c.markup_pct}%` : 'No price markup'}</div>
+                  <div>{c.discount_pct ? `${c.discount_pct}% shown as a discount` : 'No shown discount'}</div>
                   <div>
                     {c.availability_buffer
                       ? `Holds back ${c.availability_buffer} room${c.availability_buffer > 1 ? 's' : ''}`
@@ -169,7 +170,12 @@ export function Channels({ property }: { property: Property }) {
                 )}
                 {open === 'settings' && (
                   <div className="channel-panel">
-                    <ConnectionSettingsForm connection={c} onSaved={closePanel} onCancel={() => setPanel(null)} />
+                    <ConnectionSettingsForm
+                      connection={c}
+                      currency={property.currency}
+                      onSaved={closePanel}
+                      onCancel={() => setPanel(null)}
+                    />
                   </div>
                 )}
               </div>

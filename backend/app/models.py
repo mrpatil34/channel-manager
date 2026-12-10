@@ -128,6 +128,33 @@ class RatePlan(Base):
     single_discount: Mapped[Decimal] = _money_default()
     extra_adult: Mapped[Decimal] = _money_default()
     extra_child: Mapped[Decimal] = _money_default()
+    # Bounds for the price after rate rules; the calendar price itself is never clamped.
+    min_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    max_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    created_at: Mapped[datetime] = _created_at()
+
+
+class RateRule(Base):
+    """Adjusts calendar prices by a percentage on matching nights before they are pushed.
+
+    kind decides which fields apply: occupancy uses occupancy_threshold/direction, season uses
+    start_date/end_date, weekend uses weekdays (ISO numbers, Monday = 1).
+    """
+
+    __tablename__ = "rate_rules"
+
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    property_id: Mapped[uuid.UUID] = _fk("properties.id", index=True)
+    room_type_id: Mapped[uuid.UUID | None] = _fk("room_types.id", nullable=True)
+    name: Mapped[str] = mapped_column(String(100))
+    kind: Mapped[str] = mapped_column(String(20))
+    adjustment_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
+    occupancy_threshold: Mapped[int | None] = mapped_column(Integer)
+    occupancy_direction: Mapped[str | None] = mapped_column(String(20))
+    start_date: Mapped[date | None] = mapped_column(Date)
+    end_date: Mapped[date | None] = mapped_column(Date)
+    weekdays: Mapped[list[int] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = _created_at()
 
 
@@ -170,6 +197,8 @@ class ChannelConnection(Base):
         JSONB, default=dict, server_default=text("'{}'::jsonb")
     )
     markup_pct: Mapped[Decimal] = mapped_column(Numeric(6, 2), default=0, server_default="0")
+    # Prices are raised so that after this promotion discount the guest pays the hotel's price.
+    discount_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=0, server_default="0")
     availability_buffer: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     status: Mapped[str] = mapped_column(String(20), default="active", server_default="active")
     sync_status: Mapped[str] = mapped_column(
