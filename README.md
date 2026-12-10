@@ -191,10 +191,21 @@ never reach a real OTA by accident.
 
 ## Workflow
 
-- `main` is always deployable. Work on short-lived branches (`feature/...`, `fix/...`).
-- Test locally (`docker compose`), open a pull request; CI runs lint, tests, a migration check and
-  the frontend build.
-- Merge to `main` deploys to staging; tagging a release (`v1.2.0`) deploys the same build to production.
+`main` is protected on GitHub: nobody (admins included) can push to it directly, force-push or
+delete it. Every change goes through a pull request:
+
+```powershell
+git switch main; git pull                     # start from the latest main
+git switch -c feature/short-description       # or fix/..., docs/...
+# ...make and test the change locally...
+git push -u origin HEAD                       # then open a pull request on GitHub
+```
+
+- CI (lint, tests, migration check, frontend build) must pass, and the branch must be up to date
+  with `main`, before the pull request can be merged. Comments must be resolved.
+- Pull requests are squash-merged, so each one becomes a single commit on `main`, and the branch
+  is deleted afterwards.
+- Vercel builds a preview site for every pull request; merging to `main` deploys the live site.
 
 ## Online access: Vercel frontend, backend on this laptop
 
